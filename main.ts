@@ -1,16 +1,22 @@
 /**
  * HIGHWATER POST
+ * "The streets went under. The addresses didn't."
  *
  * Design notes
- * A flooded-city courier pilots the orange boat Minnow across six districts.
- * Five quests take the courier from the canals to rooftops on foot, with
- * lily crossings connecting stretches of the walking routes.
+ * Pip delivers mail across a flooded city in Minnow, a little orange boat.
+ * All six districts are open from the start. Five story deliveries lead to
+ * the North Light, with optional jobs, a storm rescue and neighborhood
+ * discoveries along the way. Pip travels by boat, on foot and over lily pads.
+ * Residents speak in bubbles, and each boat upgrade is visible on Minnow.
+ * A day-night cycle, changing weather and WebAudio sound bring the city
+ * to life. Autosave keeps Pip's progress between trips.
  *
- * Revision note
- * Check the city landmarks and all four screenshots before packaging the entry.
+ * Resubmission revision
+ * Check the city landmarks and all four numbered screenshots before copying
+ * the game. Export the dossier text separately and keep the build log brief.
  */
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildDossier, type DossierCaps } from './vendor/makefun-game.ts';
 
@@ -24,31 +30,35 @@ const caps = {
 
 const root = import.meta.dirname;
 const output = process.env.MAKEFUN_OUTPUT_DIR || '/output';
-const index = join(root, 'game', 'index.html');
-assert(statSync(index, { throwIfNoEntry: false })?.isFile(), 'Missing game/index.html');
-const html = readFileSync(index, 'utf8');
+
+function requireFile(relativePath: string) {
+  const file = lstatSync(join(root, relativePath), { throwIfNoEntry: false });
+  assert(file?.isFile(), `Missing required file: ${relativePath}`);
+  return file;
+}
+
+const page = 'game/index.html';
+requireFile(page);
+const html = readFileSync(join(root, page), 'utf8');
 for (const marker of ['HIGHWATER POST', 'Cathedral Ward', 'Lantern Market', 'Lighthouse']) {
-  assert(html.includes(marker), `game/index.html is missing "${marker}"`);
+  assert(html.includes(marker), `${page} is missing "${marker}"`);
 }
 
 for (let i = 1; i <= caps.screenshots.max; i++) {
   const path = `screenshots/${i}-shot.jpg`;
-  const shot = statSync(join(root, path), { throwIfNoEntry: false });
-  assert(shot?.isFile(), `Missing ${path}`);
-  assert(
-    shot.size <= caps.screenshots.max_bytes,
-    `${path} is ${shot.size} bytes, over the ${caps.screenshots.max_bytes}-byte limit`,
-  );
+  const { size } = requireFile(path);
+  assert(size > 0, `${path} is empty`);
+  assert(size <= caps.screenshots.max_bytes,
+    `${path} is ${size} bytes, exceeding the ${caps.screenshots.max_bytes}-byte limit`);
 }
 
 mkdirSync(output, { recursive: true });
-for (const dir of ['game', 'screenshots']) {
-  cpSync(join(root, dir), join(output, dir), { recursive: true });
+for (const directory of ['game', 'screenshots']) {
+  cpSync(join(root, directory), join(output, directory), { recursive: true });
 }
 
 const dossier = buildDossier(output, caps);
 const { text } = JSON.parse(new TextDecoder().decode(dossier));
 writeFileSync(join(output, 'dossier.json'), dossier);
 writeFileSync(join(output, 'entry.txt'), text);
-process.stdout.write(text);
-console.log('HIGHWATER POST ready. Minnow awaits on the cathedral canal.');
+console.log(`HIGHWATER POST ready for the North Light · dossier ${dossier.byteLength} bytes`);
