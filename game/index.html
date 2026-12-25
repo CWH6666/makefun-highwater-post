@@ -12,12 +12,20 @@ canvas{width:min(100vw,177.77778vh);height:auto;display:block;touch-action:none;
 <body>
 <canvas id="highwater" width="1280" height="720" aria-label="Highwater Post. Press H for controls."></canvas>
 <script>
+/* HIGHWATER POST • All six districts are open from the start. Pilot Minnow,
+   dock and cross roofs and giant lily pads on foot. Five story deliveries,
+   daily parcel jobs, neighborhood discoveries, a storm rescue and workshop
+   upgrades share a living day/night and weather cycle. Local autosave (v3).
+   WASD/arrows or hold click to move • Shift boost • Space brake • E interact
+   Q/R or drag right to turn • wheel zoom • M map • J journal • 1–6 choose
+   Enter confirm • Esc pause/back • H help • V sound */
 "use strict";
 // THE CITY • persistent addresses, walkable terraces and open channels
 function createFloodedCity(){
   buildSixDistricts();
   connectRooftopsAndDocks();
   generateFloodedNeighborhoods();
+  createNeighborhoodDiscoveries();
   createStoryDeliveries();
   generateOptionalDeliveries();
   populateWaterfront();
@@ -89,17 +97,17 @@ function buildWaterNavigationGrid(){
     d.pathGrid=makeGrid(...bounds,10,walkable);
   }
 }
+function clearFootpath(a,b){
+  let n=Math.ceil(dist(a,b)/2);
+  for(let i=0;i<=n;i++){
+    let t=i/(n||1);
+    if(!walkable(lerp(a.x,b.x,t),lerp(a.y,b.y,t)))return false;
+  }
+  return true;
+}
 function findNavigableRoute(from,to,grid=waterGrid){
   const {w,h,ok,cell,world,pass}=grid;
-  const clear=(a,b)=>{
-    if(grid===waterGrid)return clearChannel(a,b);
-    let n=Math.ceil(dist(a,b)/2);
-    for(let i=0;i<=n;i++){
-      let t=i/(n||1);
-      if(!pass(lerp(a.x,b.x,t),lerp(a.y,b.y,t))) return false;
-    }
-    return true;
-  };
+  const clear=grid===waterGrid?clearChannel:clearFootpath;
   if(clear(from,to)) return [point(from.x,from.y),point(to.x,to.y)];
   const start=cell(from),end=cell(to);
   if(start<0||end<0) return [];
@@ -167,12 +175,21 @@ function pilotCourierBoat(dt,input){
     b.x=lerp(mooring.x,d.x,t);b.y=lerp(mooring.y,d.y,t);
     if(t>=1){
       state.foot=true;state.berth=d.id;
-      Object.assign(state.pip,d.pier,{speed:0,heading:d.id===4?0:PI/2});
+      Object.assign(state.pip,d.id===1?point(2582,2582):d.pier,{speed:0,heading:d.id===4||d.id===1?0:PI/2});
       mooring=null;camera.targetZoom=1.65;routeKey='';saveCourierProgress();
     }
     return;
   }
   let target=input.moving?Math.atan2(input.x,-input.y):b.heading;
+  // Help a diagonal keypress follow the bends on the medicine run.
+  // Steering away, pointing with the mouse or setting a pin takes priority.
+  if(input.moving&&!pointer.left&&Math.hypot(input.x,input.y)>1.3&&openingCanal()&&!state.waypoint){
+    const guide=guideCourierToNextTurn();
+    if(guide){
+      let correction=angle(Math.atan2(guide.x-b.x,b.y-guide.y)-target);
+      if(Math.abs(correction)<.72)target+=correction;
+    }
+  }
   let diff=angle(target-b.heading),turn=clamp(diff*5,-2.705,2.705);
   b.heading+=turn*dt;
   b.bank=lerp(b.bank||0,turn*.035,dt*5);
@@ -180,8 +197,30 @@ function pilotCourierBoat(dt,input){
   let goal=input.moving?cruise*clamp(1-Math.abs(diff)*.4,.2,1)*input.power:0;
   b.speed=approach(b.speed,goal,dt*(input.brake?440:goal?175:117));
   resolveHullCollisions(dt);
-  let d=nearestDistrict(b);
-  if(dist(d,b)<95 && b.speed<85) state.berth=d.id;
+  updateDockingAssistance();
+}
+function openingCanal(){
+  const b=state.boat;
+  return state.quest===0&&b.x>1500&&b.x<2800&&b.y>2550&&b.y<3900;
+}
+function dockInRange(){
+  const b=state.boat,d=nearestDistrict(b);
+  if(!state.departed&&!state.quest&&!d.id)return null;
+  return dist(b,d)<200?d:null;
+}
+function canMoor(d,b){
+  return d&&dist(d,b)<118&&b.speed<=160&&clearChannel(b,d);
+}
+function approachingDock(){
+  if(state.foot||mooring||panel||action)return false;
+  const b=state.boat,d=dockInRange();
+  return d&&b.speed>70&&(d.x-b.x)*Math.sin(b.heading)-(d.y-b.y)*Math.cos(b.heading)>0;
+}
+function updateDockingAssistance(){
+  const b=state.boat;
+  if(!state.departed&&dist(b,districts[0])>200)state.departed=true;
+  let d=dockInRange();
+  if(canMoor(d,b)&&b.speed<85)state.berth=d.id;
 }
 function walkRooftopsAndLilyPads(dt,input){
   let p=state.pip;
@@ -189,7 +228,11 @@ function walkRooftopsAndLilyPads(dt,input){
   p.speed=input.brake?0:approach(p.speed,input.moving?(input.fast?132:80)*input.power:0,540*dt);
   let dx=Math.sin(p.heading)*p.speed*dt,dy=-Math.cos(p.heading)*p.speed*dt;
   let ox=p.x,oy=p.y;
-  if(walkable(p.x+dx,p.y)) p.x+=dx;
+  // Follow the curved lip toward the next pad if a sideways step snags.
+  if(walkable(p.x+dx,p.y))p.x+=dx;
+  else if(state.berth===1&&Math.abs(dx)>.001&&p.x>2595&&p.x<2855&&Math.abs(p.y-2500)<53){
+    dy=approach(p.y,2500,p.speed*dt)-p.y;
+  }
   if(walkable(p.x,p.y+dy)) p.y+=dy;
   stride+=Math.hypot(p.x-ox,p.y-oy)*.105;
 }
@@ -200,7 +243,7 @@ function dockOrBoardBoat(){
     state.foot=false;camera.targetZoom=1.1;
     b.heading=d.id===4||d.id===1?PI:d.id===0?PI/2:-PI/2;
     routeKey='';saveCourierProgress();
-  }else if(dist(d,b)<95&&b.speed<85&&!mooring){
+  }else if(canMoor(dockInRange(),b)&&!mooring){
     b.speed=0;mooring={x:b.x,y:b.y,id:d.id,t:0};
   }
 }
@@ -212,7 +255,7 @@ function resolveHullCollisions(dt){
     if(!hullBlocked(b.x,y)) b.y=y;else hit=true;
   }
   if(!hit)return;
-  if(b.speed>93&&damageTimer<=0){
+  if(b.speed>(openingCanal()?155:93)&&damageTimer<=0){
     damageTimer=1.4;state.hull=Math.max(0,state.hull-Math.round(b.speed/16));
     for(let job of state.cargo)job.safe=false;
     splash=1;
@@ -249,7 +292,7 @@ function createStoryDeliveries(){
 }
 function interactWithResidents(person){
   let i=person.id,q=state.quest;
-  if(i===q+1&&(!(q===2||q===4)||state.step)){
+  if(q<story.length&&i===q+1&&(!(q===2||q===4)||state.step)){
     letterTime=1;
     dialogue={name:person.name,line:person.line,reward:story[q][2],advance:true};
     panel='talk';return;
@@ -271,12 +314,22 @@ function advanceDeliveryQuest(){
   if(q>=5)return;
   let coins=story[q][2];
   state.coins+=coins;state.quest++;state.step=0;
+  playEffect(q===1?'bell':'chime');
   state.waypoint=null;routeKey='';updateCourierRank();
   if(q===1){state.weather='Rain';state.nextWeather=state.time+110;birdsAway=0}
   if(q===2){state.weather='Storm';state.nextWeather=state.time+98}
-  if(q===3){state.weather='Clear';state.nextWeather=state.time+160}
+  updateDistressEvents();
+  if(q===3){
+    state.weather='Clear';
+    const dusk=1125,old=state.time;
+    state.time+=(dusk-old%1440+1440)%1440;
+    if(Math.floor((old-300)/1440)!==Math.floor((state.time-300)/1440))state.taken=[];
+    state.nextWeather=state.time+160;
+    showDispatch('That evening · Stormbreak Harbor','The North Light has gone dark',4.5);
+    dispatch.from=old;
+  }
   if(q===4)completeStoryAndContinueExploring();
-  else toast('+'+coins+' coins   •   '+story[q+1][0]);
+  else if(q!==3)toast('+'+coins+' coins   •   '+story[q+1][0]);
   saveCourierProgress();
 }
 function recoverLostMailbag(){
@@ -285,6 +338,8 @@ function recoverLostMailbag(){
 }
 function restoreNorthLighthouse(){
   state.step=1;state.lit=true;state.waypoint=null;routeKey='';
+  beaconStart=clock;
+  playEffect('chime');
   toast('North Light restored  •  Find Mara');saveCourierProgress();
 }
 function generateOptionalDeliveries(){
@@ -294,6 +349,7 @@ function generateOptionalDeliveries(){
 function usePostBox(){
   const id=state.berth,parcel=state.cargo.find(job=>jobs[job.id][1]===id);
   if(parcel){
+    playEffect('chime');
     const pay=jobs[parcel.id][2]+(parcel.safe?6:0);
     state.coins+=pay;state.sideCount++;
     state.cargo.splice(state.cargo.indexOf(parcel),1);
@@ -307,7 +363,7 @@ function acceptParcel(){
   if(state.cargo.length>=(state.upgrades[2]?3:1)){toast('Mail rack full');return}
   state.cargo.push({id,safe:true});state.taken.push(id);
   state.waypoint={...districts[jobs[id][1]].box,job:id};
-  panel='';routeKey='';toast('Parcel aboard  •  J to track story');saveCourierProgress();
+  panel='';routeKey='';toast('Parcel aboard  •  T to track story');saveCourierProgress();
 }
 function collectFloatingSalvage(i){
   if(state.collected.includes(i))return;
@@ -341,8 +397,63 @@ function updateCourierRank(){
   rank=n<3?'Apprentice':n<6?'Courier':n<10?'Pathfinder':n<15?'Post Captain':'Highwater Legend';
 }
 // DAILY LIFE
+function createNeighborhoodDiscoveries(){
+  // Each stop floats just off an existing residential terrace.
+  const islands=ground.filter(g=>g.kind==='islet');
+  for(const [island,dx,dy,name,verb,line,coins] of [
+    [12,20,-180,'Tide Garden','Visit the seed raft','A gardener tucks a packet of salt roses into your satchel.',8],
+    [6,-84,175,'Floating Flowers','Visit the flower garden','The first lily to bloom here came from Mei’s market.',12],
+    [8,44,174,'Rooftop Radio','Tune the radio','“To every boat still out there, we’ve left the lamps on.”',14],
+    [5,198,18,'Adrift Books','Help the bookseller','You tow the last box of dry books back to the shop.',18],
+    [2,-192,42,'Dead Letters','Open the old post box','One letter survived in the abandoned post office. “We moved upstairs. Same address!”',16],
+    [14,26,-178,'Hidden Pontoon','Visit the repair pontoon','The mechanics patch Minnow’s hull for free.',10]
+  ]){
+    let [x,y]=center(islands[island].r);
+    if(island===8||island===2){
+      const houseX=island===8?x:x-92;
+      const roof=props.find(o=>o.design==='house'&&o.x===houseX&&o.y===y+41);
+      roof.landmark=island===8?'antenna':'postOffice';
+    }
+    discoveries.push({x:x+dx,y:y+dy,id:discoveries.length,name,verb,line,coins});
+  }
+}
+function visitDiscovery(site){
+  if(state.visits.includes(site.id))return;
+  playEffect('chime');
+  state.visits.push(site.id);state.coins+=site.coins;
+  if(site.id===5)state.hull=maxHull();
+  dialogue={name:site.name,line:site.line,reward:site.coins,extra:'Journal entry'};
+  panel='talk';saveCourierProgress();
+}
+function updateDistressEvents(){
+  // The front reaches the rail yards before Ivo hands over the codes.
+  if(!state.distress&&state.quest===2&&dist(state.boat,mailbag)<700){
+    state.weather='Storm';state.nextWeather=state.time+98;
+  }
+  if(!state.distress&&(state.weather==='Storm'||state.quest>=3)){
+    state.distress='waiting';
+    if(!hold&&!titleVisible)toast('SOS  •  Fisher stranded by the Sunken Railway');
+  }
+  const f=fleet[4];
+  if(state.distress==='waiting'){
+    Object.assign(f,{x:4890,y:3380,dir:1,stranded:true});
+  }
+}
+function rescueStrandedFisher(){
+  if(state.distress!=='waiting')return;
+  playEffect('chime');
+  state.distress='rescued';state.coins+=25;
+  fleet[4].stranded=false;
+  dialogue={name:'Fisher Tavi',line:'Thank you, Pip! Those supplies will get us home. Take this stamp from the railway lifeboat crew.',
+    reward:25,extra:'Rescue stamp'};
+  panel='talk';saveCourierProgress();
+}
 function simulateFishingBoats(dt){
   for(let f of fleet){
+    if(f.stranded)continue;
+    if(f===fleet[4]&&state.distress==='rescued'&&f.y>f.cy+f.ry+1){
+      f.y-=dt*32;f.x=approach(f.x,f.cx,dt*28);f.dir=-1;f.phase=0;continue;
+    }
     let t=f.phase+dt*f.rate*(dist(player(),f)<150?.36:1);
     let x=f.cx+f.rx*Math.sin(t),y=f.cy+f.ry*Math.cos(t);
     if(dist({x,y},state.boat)<92&&dist({x,y},state.boat)<dist(f,state.boat))continue;
@@ -360,6 +471,45 @@ function updateResidentSchedules(dt){
       n.x=x;n.y=y;
     }else n.facing=Math.sign(player().x-n.x)||1;
   }
+}
+let reaction=null,nextRemark=0,lastNews='';
+function updateResidentReactions(){
+  if(titleVisible)return;
+  const p=player(),mei=people[1],q=state.quest;
+  let nearest,range=310;
+  for(const n of people){
+    const d=dist(p,n);
+    if(d<350)n.facing=Math.sign((p.x-n.x)*cy+(p.y-n.y)*sy)||1;
+    if(d<range){nearest=n;range=d}
+  }
+  mei.waving=!q&&dist(p,mei)<355;
+  if(reaction&&(dist(p,reaction.n)>390||clock>=reaction.end))reaction=null;
+  const news=mei.waving?(state.foot?'pads':'medicine'):state.lit?'light':
+    state.distress==='waiting'?'sos':q===2?'bell':state.time%1440<720?'morning':'post';
+  if(!nearest||news==='post'&&range>185||clock<nextRemark&&news===lastNews)return;
+  if(reaction&&news===lastNews)return;
+  const lines={morning:'Morning, Pip!',post:'Here comes the post!',pads:'Pip! Over here!',
+    medicine:'Medicine! Over here!',bell:"The bell’s ringing again!",
+    sos:"Someone’s stranded by the railway!",light:'I can see the North Light!'};
+  let n=mei.waving?mei:nearest;
+  if(news===lastNews&&clock<(n.quietUntil||0))return;
+  reaction={n,line:lines[news],end:clock+3.5};
+  lastNews=news;nextRemark=clock+10;n.quietUntil=clock+32;
+}
+function drawResidentSpeechBubbles(){
+  if(!reaction||panel||dispatch&&clock<dispatch.end)return;
+  const {n,line:text}=reaction;
+  const p=project(n.x,n.y,storm>.5?102:84);
+  if(p.depth<near()||p.x<36||p.x>1244||p.y<146||p.y>542)return;
+  const w=measure(text,17)+30,side=p.x>1000?-1:1;
+  const x=clamp(p.x+side*41-(side<0?w:0),12,1268-w),y=p.y-55;
+  if(x<335&&y<189)return;
+  ctx.save();ctx.globalAlpha=smooth((reaction.end-clock)/.4);
+  box(x,y,w,38,14,cream,navy,2.4);
+  const tail=clamp(p.x+side*63,x+15,x+w-15);
+  poly([[tail-10,y+36],[tail+10,y+36],[p.x+side*21,p.y-1]],cream);
+  line([[tail-10,y+38],[p.x+side*21,p.y-1],[tail+10,y+38]],navy,2);
+  label(text,x+w/2,y+20,17,navy);ctx.restore();
 }
 function advanceDayNightCycle(dt){
   const old=state.time;
@@ -388,6 +538,11 @@ function followCourierCamera(dt){
   camera.x=lerp(camera.x,p.x+Math.sin(p.heading)*v,k);
   camera.y=lerp(camera.y,p.y-Math.cos(p.heading)*v,k);
   camera.zoom=lerp(camera.zoom,camera.targetZoom,k);
+  const age=clock-beaconStart;
+  if(age<5&&state.foot){
+    const t=smooth(age/.6)*smooth((5-age)/1.4);
+    camera.zoom=lerp(camera.zoom,1.14,t*k*3);
+  }
   camera.yaw+=angle(camera.targetYaw-camera.yaw)*k*1.5;
 }
 function projectWorldToCanvas(x,y,z=0){
@@ -417,16 +572,31 @@ function drawFloodedCity(){
   }
   drawEveningLights();
   if(state.quest===2&&!state.step&&!state.waypoint)drawStationApproach();
-  drawWaypointRoute();
+  if(!titleVisible)drawWaypointRoute();
   let queue=[];
   function layer(o,z,size,fn,front=0){
     let p=project(o.x,o.y,z);
     if(!visible(p,size))return;
     queue.push({p,depth:p.depth-front,fn,o,z,size});
   }
-  for(const o of props)layer(o,24,o.w*1.25,()=>paintDistrictFeature(o),o.front||0);
+  for(const o of props)layer(o,24,o.w*1.25,()=>{
+    paintDistrictFeature(o);
+    if(o.landmark==='antenna'){
+      ctx.translate(0,-o.h-14);
+      for(let x of [-12,12])line([[x,4],[0,-76]],ink,3);
+      for(let y of [-68,-49,-30]){
+        line([[-23,y],[23,y]],ink,6);line([[-23,y],[23,y]],cream,3);
+      }
+      glow(0,-76,15+Math.sin(clock*4)*6,'#ff462e');circle(0,-76,5,'#ff4532',ink);
+    }else if(o.landmark==='postOffice'){
+      box(-36,-o.h+4,72,32,3,navy,brass,2);wingedPost(0,20-o.h,21,brass);
+      for(let i of [-1,1])line([[-28,-16-9*i],[28,-16+9*i]],'#7b4a30',6);
+      ivy(31,-o.h+12,o.h-16);
+    }
+  },o.front||0);
   for(const n of people)layer(n,24,42,()=>drawNeighbor(n),3);
   for(const f of fleet)layer(f,0,94,()=>drawFishingBoat(f));
+  for(const site of discoveries)layer(site,0,85,()=>drawNeighborhoodStop(site));
   for(const [i,s] of salvage.entries())if(!state.collected.includes(i))layer(s,0,25,()=>drawSalvageCrate(i));
   if(state.quest===2&&!state.step)layer(mailbag,0,34,drawLostMail);
   for(let i=0;i<5;i++)layer({x:[4160,4290,4470,4940,4660][i],y:[3170,3220,3360,3050,3000][i]},0,i===4?620:170,()=>drawSunkenRailway(i));
@@ -445,7 +615,11 @@ function drawFloodedCity(){
     ctx.restore();
   }
   drawAtmosphere();
-  drawObjectiveMarker();
+  if(!titleVisible){
+    drawOptionalMarkers();
+    drawObjectiveMarker();
+    drawResidentSpeechBubbles();
+  }
 }
 function drawWaterAndReflections(){
   const sea=gradient(0,92,0,720,[0,paint('#387e95','#263459')],[.28,paint('#1696a6','#124664')],[.62,paint('#22bcc0','#155271')],[1,paint('#62e1cb','#1e6880')]);
@@ -815,11 +989,17 @@ function drawStormbreakHarbor(o){
 function drawLighthouseAndBeam(){
   const on=state.lit;
   if(on){
-    ctx.save();ctx.translate(0,-210);ctx.rotate(.14*Math.sin(clock*.7)+.07);
-    ctx.scale(Math.cos(clock*.39),1);
+    const age=clock-beaconStart,flare=1-smooth(age/4);
+    const phase=beaconStart<0?clock*.39:age*.39+TAU*smooth(age/3.4);
+    ctx.save();ctx.translate(0,-210);ctx.rotate(.14*Math.sin(phase*1.8)+.07);
+    ctx.scale(Math.cos(phase),1+flare*.85);
     let beam=gradient(0,0,-1400,0,[0,'#fffce9df'],[.35,'#ffda8088'],[1,'#ffe8ae00']);
     poly([[0,-9],[-1550,-165],[-1550,84],[0,12]],beam);
     poly([[0,-4],[-1550,-84],[-1550,9],[0,7]],beam);ctx.restore();
+    if(flare>0){
+      ctx.save();ctx.globalAlpha=flare;
+      glow(0,-210,230,'#ffdb68');glint(0,-210,12*flare,'#fff9c8');ctx.restore();
+    }
   }
   ellipse(0,-2,68,16,shade('#535261'),ink,4);
   for(let j=0;j<6;j++){
@@ -827,7 +1007,10 @@ function drawLighthouseAndBeam(){
     let col=j%2?'#d63b32':'#fff0cb';
     let fill=gradient(-r,0,r,0,[0,mix(col,'#682238',.42)],[.25,col],[.47,mix(col,'#fff5cd',.26)],[.76,col],[1,mix(col,'#282346',.62)]);
     path('M-'+r+' '+y+' Q0 '+(y+16)+' '+r+' '+y+' l-4 -31 h-'+(2*r-8)+'Z',fill,'#3b3644',1.5);
-    if(!(j%2))box(-8,-25+y,14,19,5,on?'#ffd86d':ink,'#683a38',2);
+    if(!(j%2)){
+      box(-8,-25+y,14,19,5,on?'#ffd86d':ink,'#683a38',2);
+      if(on)glow(0,y-16,23,'#ffcf51');
+    }
   }
   rect(-49,-189,98,12,ink);ellipse(0,-187,52,7,'#38434a',ink,2);
   rect(-32,-229,64,43,on?'#ffd56e':'#76aeaf',ink,5);
@@ -845,6 +1028,7 @@ function drawCourierAndSatchel(aboard){
   const run=aboard?0:Math.min(1,p.speed/80),swing=Math.sin(stride)*run;
   let size=aboard?1.15/1.08:1.15;ctx.scale(dir*size,size);
   if(!aboard){
+    if(state.lit&&state.berth===5){glow(0,-25,85,'#ffab42');glow(7,-43,41,'#ffe68f')}
     ellipse(0,0,19,5,'#122c3975');
     for(let i of [-1,1]){
       let x=(6+swing*10)*i,y=-4-Math.max(0,swing*i)*6;
@@ -906,6 +1090,11 @@ function drawPostalMotorboat(){
   rim(1.04,4,'#fff2d1',ink,1.4);
   rim(1.07,8,'#fa491c','#7d271d',2);
   rim(1.08,16,'#ff7022',ink,2.1);
+  if(state.upgrades[1]){
+    rim(1.045,14,null,'#45647a',6);
+    rim(1.045,15,null,'#c5e3df',3.5);
+    for(let [x,y] of outline)circle(...map(x*1.045,y*1.045,15),1.6,ink);
+  }
   rim(.93,17,'#ffc348','#ffebbb',3);
   rim(.79,17,'#7f3822','#9b291a');
   rim(.73,16,'#b66b39');
@@ -927,22 +1116,47 @@ function drawPostalMotorboat(){
   let wheel=map(10,-13,26);circle(...wheel,7,null,ink,2.5);
   line([wheel,map(10,-13,15)],ink,3);
   function cargo(){
-    for(let i of [-1,1]){
-      let u=map(i*12,32,21);
-      ctx.save();ctx.translate(...u);ctx.rotate(.22*s);
-      box(-10,-10,20,17,2,'#d89a51',ink,1.6);
-      rect(-9,-10,18,8,'#f4c47c');
-      line([[1,-10],[1,7]],cream,2);line([[-9,-5],[9,-5]],cream,1.5);ctx.restore();
+    const rack=state.upgrades[2],slots=rack?3:1;
+    if(rack){
+      poly([map(-28,24,20),map(28,24,20),map(28,44,20),map(-28,44,20)],ink,brass,2);
+      for(let i of [-27,-9,9,27])line([map(i,24,22),map(i,44,22)],brass,2.5);
     }
-    ellipse(...map(-16,14,23),9,11,'#244864',ink,2);
-    envelope(...map(-16,14,24),10,cream,ink);
-    for(let r=2;r<9;r+=2)ellipse(...map(13,13,20),r,r*.63,null,'#ffdb91',1.5);
+    for(let i=0;i<slots;i++){
+      if(!state.cargo[i]&&state.quest>0)continue;
+      if(!state.cargo[i]&&i!==state.cargo.length)break;
+      const medicine=!state.cargo[i],u=map(rack?(i-1)*18:0,33,25);
+      ctx.save();ctx.translate(...u);ctx.rotate(.22*s);
+      box(-9,-11,18,18,2,medicine?cream:'#d68b3e',ink,1.6);
+      rect(-8,-10,16,8,medicine?'#fffcef':'#ffd183');
+      const cord=medicine?'#d93529':cream;
+      line([[0,-10],[0,6]],cord,2.6);line([[-8,-5],[8,-5]],cord,2);ctx.restore();
+    }
+    if(state.quest<5){
+      ellipse(...map(-19,13,25),9,11,'#244864',ink,2);
+      envelope(...map(-19,13,26),10,cream,ink);
+    }
+    if(state.upgrades[3]){
+      ctx.save();ctx.translate(...map(21,14,26));
+      box(-5,-16,10,8,2,null,ink,3);
+      box(-8,-11,16,21,3,'#e42e21',ink,2);
+      for(let j of [-1,1])line([[-5,j*6],[5,-j*6]],'#ffb367',1.6);
+      rect(3,-15,6,4,ink);ctx.restore();
+    }else for(let r=2;r<9;r+=2)ellipse(...map(13,13,20),r,r*.63,null,'#ffdb91',1.5);
   }
+  function magnet(){
+    if(!state.upgrades[4])return;
+    ctx.save();ctx.translate(...map(0,-62,23));ctx.rotate(a);
+    const u='M-9 -8 V1 C-9 14 9 14 9 1 V-8';
+    path(u,null,ink,9);path(u,null,'#ff3825',5.5);
+    for(let j of [-9,9])rect(j-3,-11,6,6,'#ccf3ff',ink);
+    ctx.restore();
+  }
+  if(c>0)magnet();
   if(c<=0)cargo();
   if(!state.foot){
     ctx.save();ctx.translate(...map(0,0,5));drawCourierAndSatchel(true);ctx.restore();
   }
-  if(c>0){cargo();drawMotor(motor)}else windshield();
+  if(c>0){cargo();drawMotor(motor)}else{windshield();magnet()}
   if(night>.1){
     let p=map(0,-60,23);glow(...p,39,'#ffb43e');circle(...p,5,'#fffcbe',ink,1.4);
   }
@@ -1012,10 +1226,15 @@ function drawNavigationMinimap(){
 function openInteractiveCityMap(){
   if(panel==='map'){panel='';return}
   view={x:3200,y:2400,zoom:1};
+  panel='map';pointer.left=false;refreshRoute();refreshOnwardRoute();
+}
+function refreshOnwardRoute(){
   let dest=destination();
   onwardRoute=state.foot&&dest&&nextStop().board?
     findNavigableRoute(state.boat,dest.sea?dest:districts[dest.id]):[];
-  panel='map';pointer.left=false;
+}
+function trackWaypoint(p){
+  state.waypoint=p;refreshRoute();refreshOnwardRoute();saveCourierProgress();
 }
 function drawQuestAndCourierHUD(){
   const p=player(),q=state.quest;
@@ -1033,8 +1252,10 @@ function drawQuestAndCourierHUD(){
   label(title,97,95,23,cream,'left',false,218);
   label(desc,36,128,20,'#ffffff','left',false,281);
   if(active){
-    diamond(44,155,7,gold);
-    label(districts[target.id].name+'  ·  '+Math.round(dist(p,target))+' m',59,156,16,gold,'left');
+    const stop=nextStop(),mode=stop.board?'BOARD':stop.dock?'DOCK':state.foot?'FOOT':'SEA';
+    box(35,144,54,22,5,'#275262');
+    label(mode,62,156,12,cream);
+    label((stop.board?'Minnow':districts[target.id].name)+'  ·  '+Math.round(dist(p,stop))+' m',96,156,16,gold,'left',false,220);
   }else label(rank+'  •  '+state.sideCount+' side deliveries',36,156,16,gold,'left');
   drawCompass();
   panelBox(1040,18,218,43,12);
@@ -1046,6 +1267,11 @@ function drawQuestAndCourierHUD(){
   diamond(1077,82,4,brass);
   label(districts[current].name,1167,83,16,cream,'center',false,163);
   panelBox(22,598,246,100,12);
+  if(state.cargo.length){
+    panelBox(22,554,169,36,9);
+    envelope(45,572,21,cream,brass);
+    label('PARCELS  '+state.cargo.length+'/'+(state.upgrades[2]?3:1),67,573,15,gold,'left');
+  }
   for(let j=0;j<2;j++){
     let y=620+j*28,v=j?state.energy:state.hull,m=j?maxEnergy():maxHull();
     if(j)poly([[45,y-10],[37,y+1],[44,y+1],[41,y+11],[53,y-3],[46,y-3],[49,y-10]],gold);
@@ -1060,6 +1286,10 @@ function drawQuestAndCourierHUD(){
   label(state.foot?'PIP   /   '+(p.speed>90?'Running':'On foot'):'MINNOW   /   '+Math.round(p.speed/10)+' kn',37,681,15,cream,'left');
   label('J  Journal',254,681,13,brass,'right');
   drawNavigationMinimap();
+  if(approachingDock()){
+    panelBox(500,580,280,46,12);
+    label('SPACE — Slow to dock',640,604,19,gold);
+  }
   if(action&&!panel&&!titleVisible){
     let w=measure(action.text,19)+83;
     panelBox(640-w/2,580,w,48,15);
@@ -1069,8 +1299,7 @@ function drawQuestAndCourierHUD(){
   }
 }
 function openPostalJournal(){
-  state.waypoint=null;routeKey='';refreshRoute();
-  panel=panel==='journal'||panel==='map'?'':'journal';
+  panel=panel==='journal'?'':'journal';pointer.left=false;
 }
 function saveCourierProgress(){
   if(staging||titleVisible)return;
@@ -1087,7 +1316,10 @@ function loadCourierProgress(){
     if(!Number.isInteger(s.quest)||!Number.isFinite(s.hull+s.coins+s.energy+s.boat.heading+s.pip.heading)||
         s.cargo.some(job=>!jobs[job.id])||s.waypoint&&!Number.isFinite(s.waypoint.x+s.waypoint.y))return false;
     if(hullBlocked(s.boat.x,s.boat.y)||s.foot&&!walkable(s.pip.x,s.pip.y))return false;
-    state=s;player().speed=0;snapCamera();return true;
+    state={departed:!!(s.foot||s.quest||dist(s.boat,districts[0])>200),visits:[],distress:'',muted:false,...s};
+    if(!Array.isArray(state.visits))state.visits=[];
+    if(s.foot&&s.berth===1&&dist(s.pip,districts[1].pier)<1)Object.assign(state.pip,point(2582,2582));
+    player().speed=0;snapCamera();return true;
   }catch{return false}
 }
 function completeStoryAndContinueExploring(){
@@ -1098,7 +1330,7 @@ function stageGameplaySnapshot(index){
   const frames=[
     [3200,2600,21,126,3200,2600,1.1,866,'Clear',1,85,94,76,1],
     [2690,2600,75,0,2740,2520,1.85,642,'Clouds',0,25,100,68,1,2730,2500,90],
-    [4676,3430,68,48,4740,3430,1.415,1068,'Rain',2,110,78,61,2],
+    [4676,3430,68,48,4740,3430,1.415,1068,'Storm',2,110,78,61,2],
     [2180,1230,44,0,2390,1180,1.65,1218,'Clear',4,175,88,93,5,2409,1165,45]
   ];
   const [x,y,heading,speed,cx,cy,zoom,time,weather,quest,coins,hull,energy,berth,px,py,face]=frames[index-1];
@@ -1107,7 +1339,9 @@ function stageGameplaySnapshot(index){
   Object.assign(camera,{x:cx,y:cy,zoom,targetZoom:zoom});
   Object.assign(state.boat,{x,y,heading:heading*PI/180,speed});
   if(px)Object.assign(state.pip,{x:px,y:py,heading:face*PI/180,speed:index===2?116:38});
-  if(index===1)state.cargo=[{id:1,safe:true},{id:2,safe:true}],state.upgrades[2]=true;
+  state.departed=true;
+  if(index===1)state.cargo=[{id:1,safe:true},{id:2,safe:true}],state.upgrades=[true,true,true,true,true];
+  if(index===4)state.distress='rescued';
   clock=0;stride=1.38;hold=true;titleVisible=false;
   if(speed){
     let b=state.boat,original={...b},samples=[];
@@ -1137,6 +1371,7 @@ function updateGameSimulation(dt){
   else pilotCourierBoat(dt,input);
   updateBoatWakeAndSpray(dt);
   followCourierCamera(dt);advanceDayNightCycle(dt);simulateStormWeather();
+  updateDistressEvents();updateResidentReactions();
   damageTimer-=dt;letterTime=Math.max(0,letterTime-dt);
   discoverDistrictStamp();
   if(state.waypoint&&state.waypoint.job==null&&dist(player(),state.waypoint)<48){
@@ -1146,10 +1381,12 @@ function updateGameSimulation(dt){
   if((saveTimer+=dt)>6){saveTimer=0;saveCourierProgress()}
 }
 function renderGameFrame(){
+  updateSoundscape();
   ctx.lineJoin='round';ctx.lineCap='round';
   drawFloodedCity();
-  drawQuestAndCourierHUD();
   if(titleVisible)drawTitle();
+  else drawQuestAndCourierHUD();
+  if(!panel&&dispatch&&clock<dispatch.end)drawDispatch();
   if(panel)drawPanels();
   if(messageTime>0&&!titleVisible&&panel!=='talk'){
     let w=measure(message,17)+40;
@@ -1163,6 +1400,8 @@ const canvas=document.getElementById('highwater');
 let ctx=canvas.getContext('2d',{alpha:false});
 const PI=Math.PI,TAU=2*PI,ink='#173644',navy='#102d3b',cream='#fff2cd',gold='#ffce43',brass='#e6b96f';
 const districts=[],ground=[],blocks=[],solids=[],pads=[],props=[],people=[],fleet=[],story=[],jobs=[];
+const discoveries=[],teal='#53ffda';
+let dispatch,beaconStart=-100;
 const project=projectWorldToCanvas,mailbag=point(4780,3390),socket=point(2700,830),workshop=point(1380,3780);
 const salvage=[[1760,3120],[2120,2800],[3150,2100],[4160,2500],[4800,1970],[3490,1210],
   [1990,1190],[4600,3670],[3090,3950],[1150,2340],[5700,2770],[3880,3270]].map(a=>point(...a));
@@ -1172,7 +1411,8 @@ const saveKey='highwater.post.3',staging=/^#shot[1-4]$/.test(location.hash);
 let state={
   boat:{x:1570,y:3720,heading:.38,speed:0,bank:0},pip:{x:1498,y:3720,heading:0,speed:0},foot:false,berth:0,
   quest:0,step:0,lit:false,time:550,nextWeather:660,weather:'Clear',coins:15,hull:100,energy:100,
-  collected:[],discovered:[0],taken:[],upgrades:[],cargo:[],sideCount:0,waypoint:null
+  collected:[],discovered:[0],taken:[],upgrades:[],cargo:[],sideCount:0,waypoint:null,
+  departed:false,visits:[],distress:'',muted:false
 };
 let camera={x:1570,y:3720,yaw:0,targetYaw:0,zoom:1.1,targetZoom:1.1};
 let waterGrid,baseChart,action,dialogue,rank,routeKey='',route=[],view,mooring,panel='',message='',messageTime=0;
@@ -1215,7 +1455,8 @@ function populateWaterfront(){
     let r=d.roofs[0];
     let x=r[0]+40,y=r[1]+58;
     prop('barrel',x+3,y+33,32,30);
-    prop('barrel',r[2]-31,r[3]-65,32,30);
+    if(d.id===1)prop('barrel',2538,2630,32,30);
+    else prop('barrel',r[2]-31,r[3]-65,32,30);
     prop('planter',x,y+134,58,51);
     prop('planter',r[2]-66,r[1]+67,57,46);
     prop('lamp',d.pier.x+12,d.pier.y-24,20,60);
@@ -1233,21 +1474,21 @@ function populateWaterfront(){
   prop('barrel',2986,2573,25,28);
   for(let [x,y,s=0,h=80] of [
     [1040,3580],[1280,3518],[1080,3790],[1310,3810],[1470,3210],
-    [2350,2320],[2575,2350],[2350,2560],[2570,2529,0,60],[2502,2628,0,58],[2972,2495,0,60],[2878,2640,0,53],
+    [2350,2320],[2575,2350],[2350,2560],[2512,2540,0,60],[2502,2628,0,58],[2972,2495,0,60],[2878,2640,0,53],
     [3550,2130,1,126],[3613,2080,1,145],[3888,2206,1,142],[3870,2330,1,125],
     [3557,2372,1,93],[3482,2660,1,117],[3540,2780,1,83],[3760,2641,1,125],[3793,2778,1,87],
     [5190,3120,1],[5450,3270],[5510,3310],[5400,3390],[5180,3420,0,54],
     [5320,1320],[5500,1560],[5890,1680],[2350,1054,2,72],[2587,1129,2,74],
     [2551,1215,2,57],[2890,881,2,94],[2960,760,2,103],[2650,720,2,85],[2542,898,2,61]
   ])prop('tree',x,y,s===1?35:h*.92,h,s);
-  for(let [x,y] of [[2420,1095],[2506,1158],[2584,935],[2670,816],[3880,2280],[3538,2270],[5140,3330],[5450,1610],[5840,1480],[5260,3160],[2570,2590],[2870,2455]])prop('lamp',x,y,19,64);
+  for(let [x,y] of [[2420,1095],[2506,1158],[2584,935],[2670,816],[3880,2280],[3538,2270],[5140,3330],[5450,1610],[5840,1480],[5260,3160],[2468,2560],[2870,2455]])prop('lamp',x,y,19,64);
   for(let [x,y,w] of [[2416,1038,201],[2480,1264,276],[2870,930,183],[2470,2650,208],[3635,2592,270],[5410,3413,201]])prop('fence',x,y,w,29);
   for(let [x,y,w] of [[3620,2784,128],[3815,2110,193],[1240,3240,177],[5260,3010,218]])prop('laundry',x,y,w,66);
   for(let [x,y] of [[2470,1232],[2360,1244],[2590,1179],[3473,2800],[3537,2793],[2560,2647],[2967,2645],[1450,3560]])prop('planter',x,y,59,39);
   for(let [x,y,s] of [[3033,2682,1],[2980,2720,1],[3063,2734,2],[2240,2470,0],[2760,2288,2],[3440,2397,1],[3396,2680,0],[3371,2712,1],[2350,1307,0],[2654,1140,0],[1670,3627,0]])prop('lily',x,y,54,29,s);
   const routes=[
     [1110,3680,66,0],[1230,3760,42,0],[1420,3550,0,33],[1180,3290,33,0],
-    [2510,2497,47,0],[2550,2420,24,0],[2415,2510,21,0],[2944,2455,19,0],[2960,2564,16,0],[2880,2580,0,24],[2546,2615,19,0],
+    [2510,2497,47,0],[2550,2420,24,0],[2415,2510,21,0],[2944,2455,19,0],[2960,2564,16,0],[2880,2580,0,24],[2450,2620,19,0],
     [3560,2226,29,0],[3836,2360,51,0],[3660,2354,38,0],[3550,2622,39,0],[3722,2765,46,0],
     [5168,3200,0,46],[5330,3290,62,0],[5480,3120,24,0],[5172,3373,23,0],
     [5230,1544,25,0],[5520,1480,0,51],[5840,1744,54,0],[5360,1605,26,0],
@@ -1349,8 +1590,17 @@ function refreshRoute(){
   if(!goal){route=[];routeKey='';return}
   let key=[goal.x,goal.y,state.foot].join('/');
   if(key===routeKey&&route.length&&dist(p,route[0])<(state.foot?16:36)&&
-    (route.length<2||state.foot||clearChannel(p,route[1])))return;
+    (route.length<2||dist(p,route[0])<.01||(state.foot?clearFootpath:clearChannel)(p,route[1])))return;
   routeKey=key;route=state.foot?findRooftopPath(p,goal):findNavigableRoute(p,goal);
+}
+function guideCourierToNextTurn(){
+  // A* already smooths each segment to the farthest unobstructed turn.
+  const p=player(),turn=route[1];
+  if(!turn)return null;
+  const length=dist(p,turn);
+  if(length<.01)return null;
+  const t=Math.min(1,(state.foot?54:175)/length);
+  return point(lerp(p.x,turn.x,t),lerp(p.y,turn.y,t));
 }
 function nearbyInteraction(){
   if(mooring)return null;
@@ -1358,8 +1608,11 @@ function nearbyInteraction(){
   function act(text,run){return {text,run}}
   if(!state.foot){
     if(q===2&&!state.step&&dist(mailbag,p)<=120)return act('Recover mailbag',recoverLostMailbag);
-    const dock=nearestDistrict(p);
-    if(dist(p,dock)<95&&p.speed<85)return act('Dock at '+dock.name,dockOrBoardBoat);
+    const dock=dockInRange();
+    if(canMoor(dock,p))return act('Dock at '+dock.name,dockOrBoardBoat);
+    if(state.distress==='waiting'&&dist(fleet[4],p)<150)return act('Supply stranded fisher',rescueStrandedFisher);
+    const site=discoveries.find(s=>!state.visits.includes(s.id)&&dist(p,s)<110);
+    if(site)return act(site.verb,()=>visitDiscovery(site));
     let i=salvage.findIndex((s,i)=>!state.collected.includes(i)&&dist(s,p)<(state.upgrades[4]?158:96));
     if(i>=0)return act('Retrieve salvage',()=>collectFloatingSalvage(i));
     return null;
@@ -1488,8 +1741,15 @@ function worldLine(pts,col,lw){
 function surface([a,b,c,d],z,col,edge,lw){
   worldPoly([[a,b,z],[c,b,z],[c,d,z],[a,d,z]],col,edge,lw);
 }
+function displayedTime(){
+  // Persist the evening immediately, even if the player reloads during the fade.
+  if(dispatch?.from!=null&&clock<dispatch.end){
+    return lerp(dispatch.from,state.time,smooth((clock-dispatch.start)/2.6));
+  }
+  return state.time;
+}
 function setDaylight(){
-  let t=state.time%1440;
+  let t=displayedTime()%1440;
   night=1-smooth((t-310)/95)+smooth((t-1100)/85);
   sunset=Math.max(0,1-Math.min(Math.abs(t-367),Math.abs(t-1090))/110);
   storm=state.weather==='Storm'?1:state.weather==='Rain'?.78:state.weather==='Clouds'?.16:0;
@@ -1516,11 +1776,34 @@ function drawSkyline(){
     let x=(rand()*1540+clock*(2+j%3))%1540-140,y=15+rand()*90,w=rand()*83+30;
     for(let i=0;i<5;i++)ellipse(x+(i-2)*w*.47,y+rand()*9,w*.63,rand()*17+1,night>.5?'#908bb633':storm>.4?'#54597688':'#fff9eeb3');
   }
+  if(storm===1)drawStormFront();
   for(let i=0;i<2;i++){
     ctx.beginPath();ctx.moveTo(0,133);
     for(let x=0;x<=1320;x+=30)ctx.lineTo(x,94+Math.sin(x*.014+i*5+camera.yaw*6)*12+rand()*14-18+i*12);
     ctx.lineTo(1320,135);ctx.fillStyle=night>.5?['#3f4778','#2a3860'][i]:['#84afbc','#648d9c'][i];ctx.fill();
   }
+}
+function drawStormFront(){
+  let rand=seeded(818);
+  for(let j=0;j<3;j++){
+    let col=['#434b6a','#353951','#202e4a'][j];
+    for(let i=0;i<15;i++){
+      let x=(i*110+1650-clock*(19+7*j)%1650)%1650-180;
+      ellipse(x,27-j*20+rand()*14,95+rand()*86,18+rand()*12,col);
+    }
+  }
+  const t=clock%6.7;
+  if(t>.64)return;
+  let x=[878,403,975][Math.floor(clock/6.7)%3];
+  ctx.save();ctx.translate(x,0);ctx.globalAlpha=1-smooth(t/.64);
+  glow(0,47,126,'#9eafff');
+  for(const fork of [
+    [[34,-4],[7,25],[18,25],[-13,48],[1,47],[-35,98]],
+    [[-10,47],[-38,57],[-34,64],[-62,80]],[[15,25],[37,46],[46,44],[57,63]]
+  ]){
+    line(fork,'#c0e4ff77',7);line(fork,'#fffced',fork.length>4?3.4:1.6);
+  }
+  ctx.restore();
 }
 function drawDistantWaterfront(){
   const tint=paint('#76acb0','#222c51'),silhouette=paint('#4f8796','#111c3e');
@@ -1554,6 +1837,12 @@ function drawDistantWaterfront(){
 }
 function drawAtmosphere(){
   let rand=seeded(4232);
+  if(storm===1){
+    for(let j=0;j<24;j++){
+      let x=(rand()*1500+1500-clock*510%1500)%1500-110,y=120+rand()*560,w=45+rand()*84;
+      line([[x,y+15],[x+w*.56,y+4],[x+w,y]],'#d2ebff5a',1.7);
+    }
+  }
   for(let i=0;i<12;i++){
     const x=(rand()*1260+clock*19)%1300-10,y=68+rand()*114+8*Math.sin(clock+i);
     let r=4+rand()*5;
@@ -1647,9 +1936,10 @@ function drawWake(){
     let opacity=.28*(1-Math.max(0,wake[j].age/2.38));
     poly([first[j-1],first[j],last[j],last[j-1]],'rgba(176,255,242,'+opacity+')');
   }
-  for(let j=0;j<66;j++){
+  for(let j=0;j<(storm===1?146:66);j++){
     let v=rand()*86-40,a=localBoat((j%2?1:-1)*(26+rand()*15),v),p=project(a.x,a.y);
-    ellipse(p.x,p.y-rand()*(splash*31+7),rand()*4,rand()*2,'#fafff4d6');
+    let wind=storm===1?(clock*2+rand())%1:0;
+    ellipse(p.x-wind*21,p.y-rand()*(splash*31+7+wind*29),rand()*4,rand()*2,'#fafff4d6');
   }
 }
 function masonrySpan(start,end,width,ew){
@@ -2014,6 +2304,7 @@ function drawNeighbor(n){
   ctx.save();ctx.scale(n.facing||1,1);
   let hero=n.id<6,col=shade(n.color),hair=['#80432a','#35253c','#a76d3b','#553827','#223b4b','#e5d7bd'][n.id%6];
   let skin=['#ffbd88','#ffaa78','#995535','#d18a5a'][n.id%4];
+  if(n.id===5&&state.lit){glow(0,-24,74,'#ffac42');glow(2,-35,35,'#ffe691')}
   ellipse(0,0,13,4,'#182a3e55');
   let d=n.home&&!n.seated?Math.sin(clock*7+n.id)*3:0;
   for(let j of [-1,1]){
@@ -2023,6 +2314,13 @@ function drawNeighbor(n){
   if(n.seated)ctx.translate(0,7);
   path('M-8 -29 Q0 -35 8 -29 L12 -9 Q0 -6 -12 -9Z',col,ink,1.9);
   for(let j of [-1,1]){
+    if(n.waving&&j===1){
+      const x=21+Math.sin(clock*10)*5,y=-39+Math.cos(clock*10)*2;
+      for(let [c,w] of [[ink,8],[col,5]])line([[7,-25],[17,-24],[x,y]],c,w);
+      circle(x,y,4,skin,ink,1.4);
+      for(let k=0;k<2;k++)line([[x+6,-43+k*4],[x+10,-46+k*6]],cream,1.8);
+      continue;
+    }
     line([[j*7,-26],[j*(13-d),-17]],ink,7);
     line([[j*7,-26],[j*(13-d),-17]],col,4.5);
     circle(j*(13-d),-16,2.8,skin,ink,1);
@@ -2055,7 +2353,7 @@ function drawNeighbor(n){
 function drawFishingBoat(f){
   let s=f.style;
   ctx.save();ctx.scale(f.dir,1);ctx.rotate(Math.sin(f.cx+clock*2)*(.027+storm*.03));
-  for(let j=0;j<12;j++)ellipse(-49-j*6,1+Math.sin(j*32+clock*6)*j,8,2.4,'#e2fff5a6');
+  if(!f.stranded)for(let j=0;j<12;j++)ellipse(-49-j*6,1+Math.sin(j*32+clock*6)*j,8,2.4,'#e2fff5a6');
   ellipse(1,0,59,6,'#e6fff5af');
   poly([[-48,0],[-57,-24],[57,-29],[40,-1]],shade(['#447e97','#fbdd9d','#267a76','#c24b35'][s]),ink,2.6);
   line([[-56,-20],[53,-24]],cream,4);
@@ -2073,7 +2371,14 @@ function drawFishingBoat(f){
     ellipse(26,-51,10,3,gold,ink,1.2);
   }
   for(let x of [-30,-11])circle(x,-14,7,null,ink,4);
-  poly([[-10,-82],[13,-76],[-10,-70]],'#ea4933',ink,1.5);
+  if(f.stranded){
+    const flutter=Math.sin(clock*8)*6;
+    line([[-10,-80],[-10,-111]],ink,3);
+    ctx.save();ctx.translate(-10,-109);ctx.rotate(flutter*.016);
+    poly([[0,0],[-25,-3],[-54,flutter],[-47,13+flutter],[-54,27+flutter],[-26,24],[0,27]],'#f34127',ink,2);
+    line([[-32,11],[-16,11]],cream,5);line([[-24,3],[-24,19]],cream,5);
+    ctx.restore();
+  }else poly([[-10,-82],[13,-76],[-10,-70]],'#ea4933',ink,1.5);
   lantern(43,-32,5,true);
   if(night>.2){
     glow(35,-35,55,'#ffd255');
@@ -2082,8 +2387,58 @@ function drawFishingBoat(f){
   ctx.restore();
 }
 function drawMotor(p){
-  box(p[0]-12,p[1]-10,24,23,5,'#294153',ink,2.5);
-  box(p[0]-9,p[1]-8,18,8,3,'#607489');rect(p[0]-7,p[1]+5,14,2,'#fd9264');
+  const brassMotor=state.upgrades[0];
+  box(p[0]-12,p[1]-10,24,23,5,brassMotor?'#cb7717':'#294153',ink,2.5);
+  box(p[0]-9,p[1]-8,18,8,3,brassMotor?gold:'#607489');
+  rect(p[0]-7,p[1]+5,14,2,brassMotor?cream:'#fd9264');
+}
+function drawNeighborhoodStop(site){
+  ctx.translate(0,Math.sin(clock*2+site.id)*2);
+  ellipse(0,1,54,13,'#bcefee9a');
+  for(let j=0;j<4;j++)box(-42,-19+j*5,84,6,2,j%2?'#d59148':'#edb76b',ink,1);
+  for(let x of [-36,36]){
+    rect(x-3,-31,6,32,'#824e2f',ink,1.4);ellipse(x,-31,4,2,cream);
+    circle(x,-5,6,null,ink,3);
+  }
+  if(site.id<2){
+    for(let i=-1;i<=1;i++){
+      box(i*23-10,-21,20,14,3,'#bb563c',ink,1.4);
+      ellipse(i*23,-23,17,6,'#549844',ink,1.4);
+      drawDawnLily(i*23,-26-Math.cos(i*2)*4,.28);
+    }
+  }else if(site.id===2){
+    rect(-18,-37,36,28,'#287579',ink,2);circle(-6,-23,8,ink,cream,1.6);
+    line([[10,-37],[23,-65]],ink,2);circle(10,-23,4,brass,ink,1.5);
+  }else if(site.id===3){
+    ctx.save();ctx.translate(0,-14);drawNeighbor({color:'#1b8384',id:9});ctx.restore();
+    for(let i=0;i<3;i++)for(let x of [-21,21]){
+      box(x-9,-17-i*7,20,7,1,cream,ink,1.3);rect(x-8,-16-i*7,5,5,['#bd4029',ink,'#5fa44a'][i]);
+    }
+  }else if(site.id===4){
+    rect(-4,-42,8,32,'#874825',ink,1.6);box(-17,-57,34,29,5,'#ad392e',ink,2);
+    envelope(0,-43,23,cream,ink);ivy(16,-51,28);
+  }else{
+    box(-26,-36,52,27,3,'#266685',ink,2);line([[-9,-36],[-9,-43],[9,-43],[9,-36]],ink,3);
+    line([[-9,-23],[9,-23]],cream,5);line([[0,-31],[0,-15]],cream,5);
+  }
+}
+function drawOptionalMarkers(){
+  if(state.foot)return;
+  function badge(o,rescue){
+    let d=dist(player(),o);
+    if(d>(rescue?1400:850))return;
+    let p=project(o.x,o.y,rescue?146:101);
+    let x=p.x,y=p.y+Math.sin(clock*3)*3;
+    if(p.depth<near()||x<26||x>1254||y<90||y>550||x<352&&y<196)return;
+    let r=rescue?22:clamp(p.scale*19,14,21);
+    glow(x,y,r*2,teal);
+    poly([[x-r*.52,y+r*.7],[x,y+r+10],[x+r*.52,y+r*.7]],teal,navy,2);
+    circle(x,y,r,teal,navy,2.5);circle(x,y,r-4,null,navy,1.2);
+    if(rescue)label('!',x,y+2,27,navy);
+    else glint(x,y,r*.075,navy);
+  }
+  for(let s of discoveries)if(!state.visits.includes(s.id))badge(s,false);
+  if(state.distress==='waiting')badge(fleet[4],true);
 }
 function drawSalvageCrate(i){
   ctx.translate(0,Math.sin(i+clock*2)*2);
@@ -2151,7 +2506,7 @@ function drawChart(x,y,w,h,cx,cy,k,full){
     const discovered=state.discovered.includes(d.id);
     chartIcon(u,v,d.id,full?1:.8);
     if(full){
-      let ty=v+(d.id===1?-38:41);
+      let ty=v+(d.id===1||d.id===5?-38:41);
       let l=measure(d.name,15)+21;
       box(u-l/2,ty-12,l,24,5,discovered?navy:'#174258',discovered?gold:'#83b3b8',1);
       label(d.name,u,ty+1,15,discovered?cream:'#d6e6df');
@@ -2163,6 +2518,16 @@ function drawChart(x,y,w,h,cx,cy,k,full){
     circle(...xy(d),full?4:2.2,cream,navy,1);
   }
   let dest=destination(),stop=nextStop();
+  for(let s of discoveries)if(!state.visits.includes(s.id)){
+    let [u,v]=xy(s);
+    circle(u,v,full?8:5,teal,navy,1.5);
+    if(full)glint(u,v,.74,ink);
+  }
+  if(state.distress==='waiting'){
+    let [u,v]=xy(fleet[4]);
+    circle(u,v,full?12:8,teal,navy,2);
+    label('!',u,v+1,full?18:13,navy);
+  }
   if(state.quest===2&&!state.step&&!state.waypoint){
     ctx.setLineDash([3,3]);line([xy(mailbag),xy(districts[3])],cream,2);ctx.setLineDash([]);
   }
@@ -2240,10 +2605,12 @@ function drawCompass(){
   }
   ctx.restore();
   poly([[633,18],[647,18],[640,26]],'#ff8855');
-  let p=player(),t=nextStop();
+  let p=player(),t=guideCourierToNextTurn();
   if(t){
     let a=angle(Math.atan2(t.x-p.x,p.y-t.y)-camera.yaw);
-    diamond(640+clamp(a*107,-123,123),53,8,gold,navy,1.5);
+    let x=640+clamp(a*107,-123,123);
+    ctx.save();ctx.translate(x,55);ctx.rotate(a);
+    poly([[0,-10],[8,7],[0,4],[-8,7]],gold,navy,1.7);ctx.restore();
   }
 }
 function weatherIcon(x,y){
@@ -2262,7 +2629,7 @@ function weatherIcon(x,y){
   }
 }
 function timeLabel(){
-  let t=Math.floor(state.time%1440);
+  let t=Math.floor(displayedTime()%1440);
   return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0');
 }
 function diamond(x,y,r,col,edge,lw){
@@ -2297,14 +2664,27 @@ function panelBox(x,y,w,h,r=14){
 }
 function toast(t){message=t;messageTime=2.4}
 function drawTitle(){
-  panelBox(22,247,385,206,17);
-  circle(215,250,32,navy,brass,2);
-  wingedPost(215,250,23,gold);
-  label('HIGHWATER POST',215,310,29,cream,'center',true);
-  label('The mail still runs.',215,345,20,brass,'center',true);
-  box(62,373,305,46,9,gold);
-  label(hasSave?'Enter   Continue your route':'Enter   Begin your route',215,397,18,navy);
-  label('H   Controls',215,436,14,cream);
+  if(panel)return;
+  panelBox(42,222,483,266,19);
+  circle(283,222,36,navy,brass,2);circle(283,222,30,null,gold);
+  wingedPost(283,222,23,gold);
+  label('HIGHWATER POST',283,296,38,cream,'center',true,438);
+  label("The streets went under. The addresses didn't.",283,339,18,brass,'center',true,439);
+  box(105,379,356,52,10,gold);
+  label(hasSave?'[Enter] Continue your route':'[Enter] Begin your route',283,406,21,navy);
+  label('WASD  Steer    ·    E  Interact    ·    M  Map    ·    H  Help',283,459,15,cream);
+}
+function showDispatch(title,body,duration){
+  dispatch={title,body,start:clock,end:clock+duration};
+}
+function drawDispatch(){
+  ctx.save();ctx.globalAlpha=smooth((dispatch.end-clock)/.6);
+  if(action||approachingDock())ctx.translate(0,-116);
+  panelBox(331,566,618,103);
+  wingedPost(377,616,26,gold);
+  label(dispatch.title,426,601,21,gold,'left',true,500);
+  label(dispatch.body,426,635,18,cream,'left',false,500);
+  ctx.restore();
 }
 
 function wrapped(text,x,y,max,size){
@@ -2322,16 +2702,17 @@ function drawPanels(){
   if(panel==='map'){
     panelBox(120,65,1040,590);
     label('HIGHWATER   /   City chart',148,96,22,cream,'left',true);
-    label('Gold  •  Route     Blue  •  Jobs     ×  Salvage',1134,96,16,gold,'right');
+    label('Gold  •  Route     Blue  •  Jobs     ×  Salvage',823,96,15,gold,'right');
+    label('Teal  •  Discoveries    !  Rescue',1134,96,16,teal,'right');
     drawChart(135,120,1010,482,view.x,view.y,view.zoom*.1,true);
-    label('Click to mark   /   Drag to pan   /   Wheel to zoom   /   Right-click to clear   /   J Track story   /   M Close',640,628,16,cream);
+    label('Click to mark   /   Drag to pan   /   Wheel to zoom   /   Right-click to clear   /   T Track story   /   M Close',640,628,16,cream);
     return;
   }
   if(panel==='talk'){
     panelBox(287,477,706,183);
     label(dialogue.name,318,510,24,gold,'left',true);
     wrapped(dialogue.line,318,548,641,19);
-    if(dialogue.reward)label('+'+dialogue.reward+' story coins',318,632,17,gold,'left');
+    if(dialogue.reward)label('+'+dialogue.reward+(dialogue.extra?' coins   •   '+dialogue.extra:' story coins'),318,632,17,gold,'left');
     label('Enter   Continue',963,632,17,cream,'right');
     return;
   }
@@ -2345,7 +2726,7 @@ function drawPanels(){
     return;
   }
   let titles={help:'Courier controls',pause:'Post on hold',journal:'Postal journal',shop:'Boat workshop',jobs:'Parcel board'};
-  panelBox(339,116,602,488);
+  panelBox(339,116,602,panel==='journal'?553:488);
   label(titles[panel],371,156,27,cream,'left',true);
   label('Esc   Close',908,157,16,brass,'right');
   line([[371,186],[909,186]],'#476572',1.5);
@@ -2364,7 +2745,17 @@ function drawPanels(){
     });
     if(!state.cargo.length)label('No side parcels   •   Visit a blue post box',371,461,17,cream,'left');
     state.cargo.forEach(({id},i)=>label((i+1)+'   '+jobs[id][0]+'   →   '+districts[jobs[id][1]].name,371,440+i*29,17,cream,'left'));
-    label('J   Track story      /      1–3   Track parcel',640,563,17,gold);
+    line([[371,547],[909,547]],'#476572',1.5);
+    label('Discoveries   '+state.visits.length+' / 6',371,567,16,teal,'left');
+    if(state.distress){
+      const saved=state.distress==='rescued';
+      label(saved?'✦   Rescue stamp':'!   Fisher stranded by the railway',908,567,15,teal,'right');
+    }
+    for(let s of discoveries){
+      let found=state.visits.includes(s.id),x=371+s.id%3*182,y=593+Math.floor(s.id/3)*20;
+      label(found?'✦  '+s.name:'◇  Undiscovered',x,y,14,found?cream:'#8ab0b9','left');
+    }
+    label('T   Track story      /      1–3   Track parcel',640,644,17,gold);
     if(state.quest){
       let names=story.slice(0,state.quest).map((q,i)=>people[i+1].name.split(' ').at(-1));
       label('Delivered to '+names.join('  ·  '),640,528,15,brass,'center',false,539);
@@ -2389,9 +2780,9 @@ function drawPanels(){
       label('1    Accept parcel',640,526,21,gold);
     }
   }else if(panel==='help'){
-    const hints=[['WASD / Arrows','Move on foot or steer'],['Hold left mouse','Move to cursor'],['Shift / Space','Boost or sprint / Brake'],['E','Dock, board, speak or collect'],['M / J','City map / Postal journal'],['Q, R / Right drag','Turn camera'],['Wheel','Zoom camera or chart'],['Enter / 1–6','Confirm / Choose item'],['Escape / H','Pause / Controls']];
+    const hints=[['WASD / Arrows','Move on foot or steer'],['Hold left mouse','Move to cursor'],['Shift / Space','Boost or sprint / Brake'],['E','Dock, board, speak or collect'],['M / J / T','Map / Journal / Track story'],['Q, R / Right drag','Turn camera'],['Wheel','Zoom camera or chart'],['Enter / 1–6','Confirm / Choose item'],['Escape / H','Pause / Controls'],['V','Sound   •   '+(state.muted?'Off':'On')]];
     hints.forEach(([key,desc],i)=>{
-      label(key,372,220+i*41,17,gold,'left');label(desc,586,220+i*41,17,cream,'left');
+      label(key,372,216+i*39,17,gold,'left');label(desc,586,216+i*39,17,cream,'left');
     });
   }else{
     wingedPost(640,293,60,gold);
@@ -2411,22 +2802,92 @@ function chooseItem(i){
   if(panel==='jobs'&&i===0)acceptParcel();
   if(panel==='journal'&&state.cargo[i]){
     let id=state.cargo[i].id;
-    state.waypoint={...districts[jobs[id][1]].box,job:id};panel='';refreshRoute();
+    trackWaypoint({...districts[jobs[id][1]].box,job:id});panel='';
   }
 }
 function releaseGame(){
+  if(titleVisible&&!hasSave)showDispatch('FIRST POST — Medicine for Mei · Lantern Market.','Follow the gold route or explore the canals.',5);
   hold=false;titleVisible=false;
+}
+// Small nonmusical effects. No AudioContext until a key or pointer gesture.
+let sound=null,audioFailed=false;
+function unlockSound(){
+  if(audioFailed||state.muted)return;
+  try{
+    if(!sound){
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      if(!Audio){audioFailed=true;return}
+      const ac=new Audio(),out=ac.createGain();
+      out.gain.value=.55;out.connect(ac.destination);
+      const buffer=ac.createBuffer(1,ac.sampleRate*3,ac.sampleRate);
+      const data=buffer.getChannelData(0);
+      for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
+      // Scatter short drops into a second copy of the surf noise.
+      const drops=ac.createBuffer(1,data.length,ac.sampleRate),rain=drops.getChannelData(0);
+      for(let j=0;j<650;j++){
+        let start=Math.floor(Math.random()*(data.length-600)),power=Math.random();
+        for(let i=0;i<600;i++)rain[start+i]+=data[start+i]*power*Math.exp(-i/105);
+      }
+      function loop(noise,hz){
+        const src=noise?ac.createBufferSource():ac.createOscillator(),gain=ac.createGain();
+        gain.gain.value=0;gain.connect(out);
+        if(noise){
+          const filter=ac.createBiquadFilter();filter.type='lowpass';filter.frequency.value=hz;
+          src.buffer=noise;src.loop=true;src.connect(filter);filter.connect(gain);
+        }else{src.type='triangle';src.frequency.value=hz;src.connect(gain)}
+        src.start();return {src,level:gain.gain};
+      }
+      sound={ac,out,water:loop(buffer,650),rain:loop(drops,4200),motor:loop(null,48)};
+    }
+    if(sound.ac.state==='suspended')sound.ac.resume().catch(()=>{});
+  }catch{audioFailed=true;sound=null}
+}
+function updateSoundscape(){
+  if(!sound)return;
+  const {ac,out,water,rain,motor}=sound,t=ac.currentTime;
+  const active=!hold&&!titleVisible&&!panel&&!document.hidden&&!state.muted;
+  const speed=active&&!state.foot?Math.min(1,state.boat.speed/176):0;
+  out.gain.setTargetAtTime(state.muted||document.hidden?0:.55,t,.025);
+  motor.src.frequency.setTargetAtTime(48+speed*56+Math.sin(clock*19)*2,t,.085);
+  motor.level.setTargetAtTime(speed*.082,t,.18);
+  water.level.setTargetAtTime(speed*(.15+.028*Math.sin(clock*2)),t,.25);
+  rain.level.setTargetAtTime(active&&storm>.5?storm*.18:0,t,.35);
+}
+function playEffect(kind){
+  if(!sound||state.muted)return;
+  const {ac,out}=sound,t=ac.currentTime;
+  const bell=kind==='bell',click=kind==='click';
+  const hz=bell?246:click?460:1050,decay=bell?3.8:click?.046:.95;
+  for(let partial of click?[1]:[1,2.71,4.16]){
+    const osc=ac.createOscillator(),env=ac.createGain();
+    osc.frequency.value=hz*partial;
+    if(click)osc.frequency.exponentialRampToValueAtTime(130,t+decay);
+    env.gain.setValueAtTime(0,t);env.gain.linearRampToValueAtTime((bell?.23:click?.07:.12)/partial,t+.005);
+    env.gain.exponentialRampToValueAtTime(.0001,t+decay/Math.sqrt(partial));
+    osc.connect(env);env.connect(out);osc.start(t);osc.stop(t+decay);
+  }
 }
 function keyPressed(e){
   const k=e.key.toLowerCase();
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
   if(e.repeat)return;
+  if(k==='v'){
+    state.muted=!state.muted;unlockSound();updateSoundscape();
+    toast(state.muted?'Sound off':'Sound on');saveCourierProgress();return;
+  }
+  unlockSound();
+  if(['enter','escape','m','h','j','t','e'].includes(k)||panel&&/^[1-6]$/.test(k))playEffect('click');
+  if(titleVisible){
+    if(k==='h')panel=panel?'':'help';
+    else if(panel){if(k==='escape'||k==='enter')closePanel()}
+    else if(k==='enter')releaseGame();
+    return;
+  }
   keys.add(k);
   releaseGame();
   if(k==='escape'){
-    if(panel==='talk')panel='';
-    else if(panel)closePanel();
+    if(panel)closePanel();
     else panel='pause';
     return;
   }
@@ -2436,6 +2897,7 @@ function keyPressed(e){
   }
   if(k==='m'){openInteractiveCityMap();return}
   if(k==='j'){openPostalJournal();return}
+  if(k==='t'){trackWaypoint(null);closePanel();return}
   if(k==='h'){panel=panel==='help'?'':'help';return}
   if(panel){
     if(k==='enter'){
@@ -2460,13 +2922,14 @@ function chartClick(){
     let grid=roof?districts[roof.id].pathGrid:waterGrid;
     p=grid.world(grid.cell(p));
   }
-  state.waypoint=p;refreshRoute();
+  trackWaypoint(p);
 }
 function updatePointer(e){
   let r=canvas.getBoundingClientRect();
   pointer.x=(e.clientX-r.x)*1280/r.width;pointer.y=(e.clientY-r.y)*720/r.height;
 }
 function bindControls(){
+  document.addEventListener('visibilitychange',updateSoundscape);
   window.addEventListener('keydown',keyPressed);
   window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
   window.addEventListener('blur',()=>{keys.clear();pointer.left=pointer.right=false;saveCourierProgress()});
@@ -2474,11 +2937,16 @@ function bindControls(){
   window.addEventListener('hashchange',()=>{window.__SHOT_READY__=false;location.reload()});
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.addEventListener('pointerdown',e=>{
+    unlockSound();if(panel||titleVisible)playEffect('click');
     updatePointer(e);canvas.setPointerCapture(e.pointerId);
+    if(titleVisible){
+      if(e.button===0){if(panel)closePanel();else releaseGame()}
+      return;
+    }
     releaseGame();
-    if(panel==='map'&&e.button===2){state.waypoint=null;refreshRoute();return}
+    if(panel==='map'&&e.button===2){trackWaypoint(null);return}
     if(panel&&panel!=='map'){
-      if(panel==='shop'&&pointer.y>236&&pointer.y<523)chooseItem(Math.floor((pointer.y-236)/48));
+      if(panel==='shop'&&e.button===0&&pointer.x>=362&&pointer.x<=918&&pointer.y>236&&pointer.y<523)chooseItem(Math.floor((pointer.y-236)/48));
       else if(panel==='jobs'&&pointer.y>488&&pointer.y<551)chooseItem(0);
       else closePanel();
       return;
@@ -2500,7 +2968,8 @@ function bindControls(){
     pointer.left=pointer.right=false;
   });
   canvas.addEventListener('wheel',e=>{
-    e.preventDefault();releaseGame();
+    e.preventDefault();if(titleVisible)return;
+    releaseGame();
     let factor=Math.exp(-e.deltaY*.001);
     if(panel==='map')view.zoom=clamp(view.zoom*factor,1,6);
     else if(!panel)camera.targetZoom=clamp(camera.targetZoom*factor,.85,1.9);
@@ -2520,6 +2989,7 @@ if(staging)stageGameplaySnapshot(Number(location.hash.slice(-1)));
 else hasSave=loadCourierProgress();
 current=nearestDistrict(player()).id;
 updateCourierRank();updateResidentSchedules(0);refreshRoute();
+updateDistressEvents();updateResidentReactions();
 action=nearbyInteraction();
 bindControls();
 renderGameFrame();
