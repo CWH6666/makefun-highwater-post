@@ -12,10 +12,14 @@ canvas{width:min(100vw,177.77778vh);height:auto;display:block;touch-action:none;
 <body>
 <canvas id="highwater" width="1280" height="720" aria-label="Highwater Post. Press H for controls."></canvas>
 <script>
-/* HIGHWATER POST • All six districts are open from the start. Pilot Minnow,
-   dock and cross roofs and giant lily pads on foot. Five story deliveries,
-   daily parcel jobs, neighborhood discoveries, a storm rescue and workshop
-   upgrades share a living day/night and weather cycle. Local autosave (v3).
+/* HIGHWATER POST • The streets went under. The addresses didn't.
+   Explore six open districts by boat and on foot. Chart your own course
+   through flooded streets, over rooftop bridges and across giant lily pads.
+   Five story deliveries restore the North Light. Take daily parcels, answer
+   a storm rescue call, find six neighborhood discoveries and recover twelve
+   salvage caches. Earn courier ranks, collect district stamps and fit five
+   visible boat upgrades. Local autosave keeps the city open for exploration
+   after the final letter. Time and weather change as Pip travels.
    WASD/arrows or hold click to move • Shift boost • Space brake • E interact
    Q/R or drag right to turn • wheel zoom • M map • J journal • 1–6 choose
    Enter confirm • Esc pause/back • H help • V sound */
@@ -167,6 +171,306 @@ function findNavigableRoute(from,to,grid=waterGrid){
 function findRooftopPath(from,to){
   return findNavigableRoute(from,to,districts[state.berth].pathGrid);
 }
+// DELIVERY LEDGER
+function createStoryDeliveries(){
+  const names=['Postmaster Ada','Mei','Brother Orin','Engineer Ivo','Captain Nessa','Keeper Mara'];
+  const lines=[
+    "The streets went under. The addresses didn't. Take this medicine to Mei before the next tide.",
+    "Just in time, Pip. The cathedral's bell rope snapped last night. Think your little boat can carry this one?",
+    "Hear that? Our bell has a voice again. A red mailbag drifted down toward the old railway. Please find it.",
+    "These are the harbor codes! Nessa's been guiding ships through the storm by guesswork.",
+    "There's one good fuse left in the harbor. Get it to the North Light. And take this letter to Mara.",
+    "A letter from my daughter. She says she can see the light from home."
+  ];
+  [[1330,3670],[2880,2490],[3550,2300],[5200,3260],[5310,1570],[2490,1140]].forEach(([x,y],id)=>{
+    people.push({name:names[id],line:lines[id],x,y,id,color:['#ca4134','#df4c62','#9b633d','#227491','#245274','#dd6946'][id]});
+  });
+  story.push(
+    ['First Post','Bring medicine to Mei',20],
+    ['The Silent Bell','Deliver the bell rope',30],
+    ['Letters Below','Recover the lost mailbag',40,'Take mail to Engineer Ivo'],
+    ['Against the Storm','Deliver the signal codes',50],
+    ['A Light for Home','Install the lighthouse fuse',75,'Deliver the final letter']
+  );
+}
+function interactWithResidents(person){
+  let i=person.id,q=state.quest;
+  if(q<story.length&&i===q+1&&(!(q===2||q===4)||state.step)){
+    letterTime=1;
+    dialogue={name:person.name,line:person.line,reward:story[q][2],advance:true};
+    panel='talk';return;
+  }
+  if(i===4&&q>=4){panel='shop';return}
+  const news=['The workshop is by the blue awning. Mind the tide, Pip!',
+    'The pads hold even at high tide. Take a shortcut!',
+    'You can hear the bell from the far side of the harbor.',
+    'Look for my red mailbag by the engine, west of here.',
+    'When the storm rolls in, steer for the light.',
+    'The fuse goes in the brass socket by the lighthouse.'];
+  dialogue={name:person.name||'Neighbor',line:i===0&&q===0?person.line:
+    i===5&&q===5?'Our light shines all the way to Postal Quay. Thank you, Pip.':
+    i===3&&q>=3?'Green signal! I can see the whole line again.':news[i]||person.line};
+  panel='talk';
+}
+function advanceDeliveryQuest(){
+  let q=state.quest;
+  if(q>=5)return;
+  let coins=story[q][2];
+  state.coins+=coins;state.quest++;state.step=0;
+  playEffect(q===1?'bell':'chime');
+  state.waypoint=null;routeKey='';updateCourierRank();
+  if(q===1){state.weather='Rain';state.nextWeather=state.time+110;birdsAway=0}
+  if(q===2){state.weather='Storm';state.nextWeather=state.time+98}
+  updateDistressEvents();
+  if(q===3){
+    state.weather='Clear';
+    const dusk=1125,old=state.time;
+    state.time+=(dusk-old%1440+1440)%1440;
+    if(Math.floor((old-300)/1440)!==Math.floor((state.time-300)/1440))state.taken=[];
+    state.nextWeather=state.time+160;
+    showDispatch('That evening · Stormbreak Harbor','The North Light has gone dark',4.5);
+    dispatch.from=old;
+  }
+  if(q===4)completeStoryAndContinueExploring();
+  else if(q!==3)toast('+'+coins+' coins   •   '+story[q+1][0]);
+  saveCourierProgress();
+}
+function recoverLostMailbag(){
+  state.step=1;state.waypoint=null;routeKey='';
+  toast('Mail secured  •  Take it to the station');saveCourierProgress();
+}
+function restoreNorthLighthouse(){
+  state.step=1;state.lit=true;state.waypoint=null;routeKey='';
+  beaconStart=clock;
+  playEffect('chime');
+  toast('North Light restored  •  Find Mara');saveCourierProgress();
+}
+function generateOptionalDeliveries(){
+  jobs.push(['Keeper’s tea',5,36],['Fresh peaches',0,18],['Choir sheets',1,22],
+    ['Brass bearings',4,28],['Fishing hooks',1,30],['Old photographs',3,42]);
+}
+function parcelForThisDistrict(){
+  return state.cargo.find(job=>jobs[job.id][1]===state.berth);
+}
+function usePostBox(){
+  const parcel=parcelForThisDistrict();
+  if(parcel){
+    playEffect('chime');
+    const pay=jobs[parcel.id][2]+(parcel.safe?6:0);
+    state.coins+=pay;state.sideCount++;
+    state.cargo.splice(state.cargo.indexOf(parcel),1);
+    if(state.waypoint?.job===parcel.id){state.waypoint=null;routeKey=''}
+    updateCourierRank();
+    toast('Parcel delivered   +'+pay+(parcel.safe?'   •   Safe passage bonus':' coins'));saveCourierProgress();
+  }else panel='jobs';
+}
+function acceptParcel(){
+  const id=state.berth;
+  if(state.taken.includes(id)||state.cargo.some(p=>p.id===id))return;
+  if(state.cargo.length>=(state.upgrades[2]?3:1)){toast('Mail rack full');return}
+  state.cargo.push({id,safe:true});state.taken.push(id);
+  state.waypoint={...districts[jobs[id][1]].box,job:id};
+  panel='';routeKey='';toast('Parcel aboard  •  T to track story');saveCourierProgress();
+}
+function collectFloatingSalvage(i){
+  if(state.collected.includes(i))return;
+  let coins=6+(i*7+5)%11;
+  state.coins+=coins;state.collected.push(i);
+  if(i%3===1)state.hull=Math.min(state.hull+15,maxHull());
+  toast('Salvage   +'+coins+' coins'+(i%3===1?'   •   Repair supplies':''));
+  saveCourierProgress();
+}
+function discoverDistrictStamp(){
+  const p=player(),d=nearestDistrict(p);
+  if(dist(p,d)+80<dist(p,districts[current]))current=d.id;
+  if(!state.discovered.includes(d.id)&&dist(p,d)<360){
+    state.coins+=5;state.discovered.push(d.id);
+    toast(d.name+'  •  New stamp  +5');saveCourierProgress();
+  }
+}
+function purchaseBoatUpgrade(i){
+  if(!shop[i]||state.upgrades[i])return;
+  let cost=shop[i][1];
+  if(state.coins<cost){toast('You need '+(cost-state.coins)+' more coins');return}
+  if(i===5&&state.hull>=maxHull()){toast('Hull already sound');return}
+  state.coins-=cost;
+  if(i!==5)state.upgrades[i]=true;
+  if(i===1||i===5)state.hull=Math.min(maxHull(),state.hull+(i===1?45:40));
+  if(i===3)state.energy=150;
+  toast(shop[i][0]+'  •  Ready');saveCourierProgress();
+}
+function updateCourierRank(){
+  let n=state.quest+state.sideCount;
+  rank=n<3?'Apprentice':n<6?'Courier':n<10?'Pathfinder':n<15?'Post Captain':'Highwater Legend';
+}
+// DAILY LIFE
+function createNeighborhoodDiscoveries(){
+  // Each stop floats just off an existing residential terrace.
+  const islands=ground.filter(g=>g.kind==='islet');
+  for(const [island,dx,dy,name,verb,line,coins] of [
+    [12,20,-180,'Tide Garden','Visit the seed raft','A gardener tucks a packet of salt roses into your satchel.',8],
+    [6,-84,175,'Floating Flowers','Visit the flower garden','The first lily to bloom here came from Mei’s market.',12],
+    [8,44,174,'Rooftop Radio','Tune the radio','“To every boat still out there, we’ve left the lamps on.”',14],
+    [5,198,18,'Adrift Books','Help the bookseller','You tow the last box of dry books back to the shop.',18],
+    [2,-192,42,'Dead Letters','Open the old post box','One letter survived in the abandoned post office. “We moved upstairs. Same address!”',16],
+    [14,26,-178,'Hidden Pontoon','Visit the repair pontoon','The mechanics patch Minnow’s hull for free.',10]
+  ]){
+    let [x,y]=center(islands[island].r);
+    if(island===8||island===2){
+      const houseX=island===8?x:x-92;
+      const roof=props.find(o=>o.design==='house'&&o.x===houseX&&o.y===y+41);
+      roof.landmark=island===8?'antenna':'postOffice';
+    }
+    discoveries.push({x:x+dx,y:y+dy,id:discoveries.length,name,verb,line,coins});
+  }
+}
+function visitDiscovery(site){
+  if(state.visits.includes(site.id))return;
+  playEffect('chime');
+  state.visits.push(site.id);state.coins+=site.coins;
+  if(site.id===5)state.hull=maxHull();
+  dialogue={name:site.name,line:site.line,reward:site.coins,extra:'Journal entry'};
+  panel='talk';saveCourierProgress();
+}
+function updateDistressEvents(){
+  // The front reaches the rail yards before Ivo hands over the codes.
+  if(!state.distress&&state.quest===2&&dist(state.boat,mailbag)<700){
+    state.weather='Storm';state.nextWeather=state.time+98;
+  }
+  if(!state.distress&&(state.weather==='Storm'||state.quest>=3)){
+    state.distress='waiting';
+    if(!hold&&!titleVisible)toast('SOS  •  Fisher stranded by the Sunken Railway');
+  }
+  const f=fleet[4];
+  if(state.distress==='waiting'){
+    Object.assign(f,{x:4890,y:3380,dir:1,stranded:true});
+  }
+}
+function rescueStrandedFisher(){
+  if(state.distress!=='waiting')return;
+  playEffect('chime');
+  state.distress='rescued';state.coins+=25;
+  fleet[4].stranded=false;
+  dialogue={name:'Fisher Tavi',line:'Thank you, Pip! Those supplies will get us home. Take this stamp from the railway lifeboat crew.',
+    reward:25,extra:'Rescue stamp'};
+  panel='talk';saveCourierProgress();
+}
+// CHART, JOURNAL AND LOCAL PROGRESS
+function openInteractiveCityMap(){
+  if(panel==='map'){panel='';return}
+  view={x:3200,y:2400,zoom:1};
+  panel='map';pointer.left=false;refreshRoute();refreshOnwardRoute();
+}
+function refreshOnwardRoute(){
+  let dest=destination();
+  onwardRoute=state.foot&&dest&&nextStop().board?
+    findNavigableRoute(state.boat,dest.sea?dest:districts[dest.id]):[];
+}
+function trackWaypoint(p){
+  state.waypoint=p;refreshRoute();refreshOnwardRoute();saveCourierProgress();
+}
+function landingDistrict(p){
+  const id=ground.find(g=>g.id>=0&&within(g.r,p.x,p.y))?.id;
+  if(id!==undefined)return districts[id];
+  if(pads.some(a=>dist(p,a)<=a.r))return districts[1];
+}
+function destination(){
+  if(state.waypoint){
+    let p=state.waypoint;
+    const roof=landingDistrict(p);
+    return {...p,id:(roof||nearestDistrict(p)).id,sea:!roof};
+  }
+  let i=state.quest+1;
+  if(i>5)return null;
+  if(i===3&&!state.step)return {...mailbag,sea:true,id:i};
+  if(i===5&&!state.step)return {...socket,id:i};
+  return {x:people[i].x,y:people[i].y,id:i};
+}
+function nextStop(){
+  let target=destination();
+  if(!target)return null;
+  if(state.foot){
+    if(target.id!==state.berth||target.sea)return {...districts[state.berth].pier,board:true};
+    return target;
+  }
+  if(target.sea)return target;
+  let d=districts[target.id];return {x:d.x,y:d.y,dock:true};
+}
+function stopInReach(stop){
+  if(!action)return false;
+  if(stop.board)return action.run===dockOrBoardBoat;
+  if(stop.dock)return action.run===dockOrBoardBoat&&dist(player(),stop)<118;
+  if(!state.waypoint)return action.story;
+  return action.run===usePostBox&&state.waypoint.job!=null&&parcelForThisDistrict()?.id===state.waypoint.job;
+}
+function refreshRoute(){
+  let goal=nextStop(),p=player();
+  if(!goal){route=[];routeKey='';return}
+  let key=[goal.x,goal.y,state.foot].join('/');
+  if(key===routeKey&&route.length&&dist(p,route[0])<(state.foot?16:36)&&
+    (route.length<2||dist(p,route[0])<.01||(state.foot?clearFootpath:clearChannel)(p,route[1])))return;
+  routeKey=key;route=state.foot?findRooftopPath(p,goal):findNavigableRoute(p,goal);
+}
+function guideCourierToNextTurn(){
+  // A* already smooths each segment to the farthest unobstructed turn.
+  const p=player(),turn=route[1];
+  if(!turn)return null;
+  const length=dist(p,turn);
+  if(length<.01)return null;
+  const t=Math.min(1,(state.foot?54:175)/length);
+  return point(lerp(p.x,turn.x,t),lerp(p.y,turn.y,t));
+}
+function chartClick(){
+  if(pointer.x<135||pointer.x>1145||pointer.y<120||pointer.y>602)return;
+  let x=view.x+(pointer.x-640)*10/view.zoom,y=view.y+(pointer.y-361)*10/view.zoom;
+  let p=point(clamp(x,120,6280),clamp(y,120,4680));
+  // The western railway platform has no foot connection to the station.
+  // Pin a reachable stretch of water beside it instead.
+  if(within(districts[3].roofs[1],p.x,p.y))p=waterGrid.world(waterGrid.cell(p));
+  let d=nearestDistrict(p);
+  if(dist(p,d)<66)p=point(d.x,d.y);
+  else if(!walkable(p.x,p.y)&&hullBlocked(p.x,p.y)){
+    let roof=ground.find(g=>g.id>=0&&within(g.r,p.x,p.y));
+    let grid=roof?districts[roof.id].pathGrid:waterGrid;
+    p=grid.world(grid.cell(p));
+  }
+  // A* may return a partial path into a dead end. Validate the final leg
+  // even when Pip must board or dock before travelling it.
+  const roof=landingDistrict(p);
+  const from=roof?(state.foot&&state.berth===roof.id?state.pip:roof.pier):state.boat;
+  const end=findNavigableRoute(from,p,roof?roof.pathGrid:waterGrid).at(-1);
+  if(!end){toast('No route here');return}
+  trackWaypoint(dist(end,p)>=48?end:p);
+}
+function openPostalJournal(){
+  panel=panel==='journal'?'':'journal';pointer.left=false;
+}
+function saveCourierProgress(){
+  if(staging||titleVisible)return;
+  try{localStorage.setItem(saveKey,JSON.stringify({version:3,state}))}catch{}
+}
+function loadCourierProgress(){
+  if(staging)return false;
+  try{
+    const data=JSON.parse(localStorage.getItem(saveKey));
+    if(!data||data.version!==3)return false;
+    let s=data.state;
+    if(!districts[s.berth]||!(s.quest>=0&&s.quest<=5)||!Number.isFinite(s.boat.x+s.boat.y+s.time+s.pip.x+s.pip.y)||
+      ![s.cargo,s.upgrades,s.taken,s.collected,s.discovered].every(Array.isArray))return false;
+    if(!Number.isInteger(s.quest)||!Number.isFinite(s.hull+s.coins+s.energy+s.boat.heading+s.pip.heading)||
+        s.cargo.some(job=>!jobs[job.id])||s.waypoint&&!Number.isFinite(s.waypoint.x+s.waypoint.y))return false;
+    if(hullBlocked(s.boat.x,s.boat.y)||s.foot&&!walkable(s.pip.x,s.pip.y))return false;
+    state={departed:!!(s.foot||s.quest||dist(s.boat,districts[0])>200),visits:[],distress:'',muted:false,...s};
+    if(!Array.isArray(state.visits))state.visits=[];
+    if(s.foot&&s.berth===1&&dist(s.pip,districts[1].pier)<1)Object.assign(state.pip,point(2582,2582));
+    player().speed=0;snapCamera();return true;
+  }catch{return false}
+}
+function completeStoryAndContinueExploring(){
+  panel='ending';
+  Object.assign(camera,{x:2480,y:1180,zoom:1.6,yaw:0,targetYaw:0});
+}
+// TRAVEL
 function pilotCourierBoat(dt,input){
   let b=state.boat;
   if(mooring){
@@ -268,186 +572,6 @@ function resolveHullCollisions(dt){
   }
   b.speed*=.69;
 }
-// DELIVERY LEDGER
-function createStoryDeliveries(){
-  const names=['Postmaster Ada','Mei','Brother Orin','Engineer Ivo','Captain Nessa','Keeper Mara'];
-  const lines=[
-    "The streets went under. The addresses didn't. Take this medicine to Mei before the next tide.",
-    "Just in time, Pip. The cathedral's bell rope snapped last night. Think your little boat can carry this one?",
-    "Hear that? Our bell has a voice again. A red mailbag drifted down toward the old railway. Please find it.",
-    "These are the harbor codes! Nessa's been guiding ships through the storm by guesswork.",
-    "There's one good fuse left in the harbor. Get it to the North Light. And take this letter to Mara.",
-    "A letter from my daughter. She says she can see the light from home."
-  ];
-  [[1330,3670],[2880,2490],[3550,2300],[5200,3260],[5310,1570],[2490,1140]].forEach(([x,y],id)=>{
-    people.push({name:names[id],line:lines[id],x,y,id,color:['#ca4134','#df4c62','#9b633d','#227491','#245274','#dd6946'][id]});
-  });
-  story.push(
-    ['First Post','Bring medicine to Mei',20],
-    ['The Silent Bell','Deliver the bell rope',30],
-    ['Letters Below','Recover the lost mailbag',40,'Take mail to Engineer Ivo'],
-    ['Against the Storm','Deliver the signal codes',50],
-    ['A Light for Home','Install the lighthouse fuse',75,'Deliver the final letter']
-  );
-}
-function interactWithResidents(person){
-  let i=person.id,q=state.quest;
-  if(q<story.length&&i===q+1&&(!(q===2||q===4)||state.step)){
-    letterTime=1;
-    dialogue={name:person.name,line:person.line,reward:story[q][2],advance:true};
-    panel='talk';return;
-  }
-  if(i===4&&q>=4){panel='shop';return}
-  const news=['The workshop is by the blue awning. Mind the tide, Pip!',
-    'The pads hold even at high tide. Take a shortcut!',
-    'You can hear the bell from the far side of the harbor.',
-    'Look for my red mailbag by the engine, west of here.',
-    'When the storm rolls in, steer for the light.',
-    'The fuse goes in the brass socket by the lighthouse.'];
-  dialogue={name:person.name||'Neighbor',line:i===0&&q===0?person.line:
-    i===5&&q===5?'Our light shines all the way to Postal Quay. Thank you, Pip.':
-    i===3&&q>=3?'Green signal! I can see the whole line again.':news[i]||person.line};
-  panel='talk';
-}
-function advanceDeliveryQuest(){
-  let q=state.quest;
-  if(q>=5)return;
-  let coins=story[q][2];
-  state.coins+=coins;state.quest++;state.step=0;
-  playEffect(q===1?'bell':'chime');
-  state.waypoint=null;routeKey='';updateCourierRank();
-  if(q===1){state.weather='Rain';state.nextWeather=state.time+110;birdsAway=0}
-  if(q===2){state.weather='Storm';state.nextWeather=state.time+98}
-  updateDistressEvents();
-  if(q===3){
-    state.weather='Clear';
-    const dusk=1125,old=state.time;
-    state.time+=(dusk-old%1440+1440)%1440;
-    if(Math.floor((old-300)/1440)!==Math.floor((state.time-300)/1440))state.taken=[];
-    state.nextWeather=state.time+160;
-    showDispatch('That evening · Stormbreak Harbor','The North Light has gone dark',4.5);
-    dispatch.from=old;
-  }
-  if(q===4)completeStoryAndContinueExploring();
-  else if(q!==3)toast('+'+coins+' coins   •   '+story[q+1][0]);
-  saveCourierProgress();
-}
-function recoverLostMailbag(){
-  state.step=1;state.waypoint=null;routeKey='';
-  toast('Mail secured  •  Take it to the station');saveCourierProgress();
-}
-function restoreNorthLighthouse(){
-  state.step=1;state.lit=true;state.waypoint=null;routeKey='';
-  beaconStart=clock;
-  playEffect('chime');
-  toast('North Light restored  •  Find Mara');saveCourierProgress();
-}
-function generateOptionalDeliveries(){
-  jobs.push(['Keeper’s tea',5,36],['Fresh peaches',0,18],['Choir sheets',1,22],
-    ['Brass bearings',4,28],['Fishing hooks',1,30],['Old photographs',3,42]);
-}
-function usePostBox(){
-  const id=state.berth,parcel=state.cargo.find(job=>jobs[job.id][1]===id);
-  if(parcel){
-    playEffect('chime');
-    const pay=jobs[parcel.id][2]+(parcel.safe?6:0);
-    state.coins+=pay;state.sideCount++;
-    state.cargo.splice(state.cargo.indexOf(parcel),1);
-    state.waypoint=null;routeKey='';updateCourierRank();
-    toast('Parcel delivered   +'+pay+(parcel.safe?'   •   Safe passage bonus':' coins'));saveCourierProgress();
-  }else panel='jobs';
-}
-function acceptParcel(){
-  const id=state.berth;
-  if(state.taken.includes(id)||state.cargo.some(p=>p.id===id))return;
-  if(state.cargo.length>=(state.upgrades[2]?3:1)){toast('Mail rack full');return}
-  state.cargo.push({id,safe:true});state.taken.push(id);
-  state.waypoint={...districts[jobs[id][1]].box,job:id};
-  panel='';routeKey='';toast('Parcel aboard  •  T to track story');saveCourierProgress();
-}
-function collectFloatingSalvage(i){
-  if(state.collected.includes(i))return;
-  let coins=6+(i*7+5)%11;
-  state.coins+=coins;state.collected.push(i);
-  if(i%3===1)state.hull=Math.min(state.hull+15,maxHull());
-  toast('Salvage   +'+coins+' coins'+(i%3===1?'   •   Repair supplies':''));
-  saveCourierProgress();
-}
-function discoverDistrictStamp(){
-  const p=player(),d=nearestDistrict(p);
-  if(dist(p,d)+80<dist(p,districts[current]))current=d.id;
-  if(!state.discovered.includes(d.id)&&dist(p,d)<360){
-    state.coins+=5;state.discovered.push(d.id);
-    toast(d.name+'  •  New stamp  +5');saveCourierProgress();
-  }
-}
-function purchaseBoatUpgrade(i){
-  if(!shop[i]||state.upgrades[i])return;
-  let cost=shop[i][1];
-  if(state.coins<cost){toast('You need '+(cost-state.coins)+' more coins');return}
-  if(i===5&&state.hull>=maxHull()){toast('Hull already sound');return}
-  state.coins-=cost;
-  if(i!==5)state.upgrades[i]=true;
-  if(i===1||i===5)state.hull=Math.min(maxHull(),state.hull+(i===1?45:40));
-  if(i===3)state.energy=150;
-  toast(shop[i][0]+'  •  Ready');saveCourierProgress();
-}
-function updateCourierRank(){
-  let n=state.quest+state.sideCount;
-  rank=n<3?'Apprentice':n<6?'Courier':n<10?'Pathfinder':n<15?'Post Captain':'Highwater Legend';
-}
-// DAILY LIFE
-function createNeighborhoodDiscoveries(){
-  // Each stop floats just off an existing residential terrace.
-  const islands=ground.filter(g=>g.kind==='islet');
-  for(const [island,dx,dy,name,verb,line,coins] of [
-    [12,20,-180,'Tide Garden','Visit the seed raft','A gardener tucks a packet of salt roses into your satchel.',8],
-    [6,-84,175,'Floating Flowers','Visit the flower garden','The first lily to bloom here came from Mei’s market.',12],
-    [8,44,174,'Rooftop Radio','Tune the radio','“To every boat still out there, we’ve left the lamps on.”',14],
-    [5,198,18,'Adrift Books','Help the bookseller','You tow the last box of dry books back to the shop.',18],
-    [2,-192,42,'Dead Letters','Open the old post box','One letter survived in the abandoned post office. “We moved upstairs. Same address!”',16],
-    [14,26,-178,'Hidden Pontoon','Visit the repair pontoon','The mechanics patch Minnow’s hull for free.',10]
-  ]){
-    let [x,y]=center(islands[island].r);
-    if(island===8||island===2){
-      const houseX=island===8?x:x-92;
-      const roof=props.find(o=>o.design==='house'&&o.x===houseX&&o.y===y+41);
-      roof.landmark=island===8?'antenna':'postOffice';
-    }
-    discoveries.push({x:x+dx,y:y+dy,id:discoveries.length,name,verb,line,coins});
-  }
-}
-function visitDiscovery(site){
-  if(state.visits.includes(site.id))return;
-  playEffect('chime');
-  state.visits.push(site.id);state.coins+=site.coins;
-  if(site.id===5)state.hull=maxHull();
-  dialogue={name:site.name,line:site.line,reward:site.coins,extra:'Journal entry'};
-  panel='talk';saveCourierProgress();
-}
-function updateDistressEvents(){
-  // The front reaches the rail yards before Ivo hands over the codes.
-  if(!state.distress&&state.quest===2&&dist(state.boat,mailbag)<700){
-    state.weather='Storm';state.nextWeather=state.time+98;
-  }
-  if(!state.distress&&(state.weather==='Storm'||state.quest>=3)){
-    state.distress='waiting';
-    if(!hold&&!titleVisible)toast('SOS  •  Fisher stranded by the Sunken Railway');
-  }
-  const f=fleet[4];
-  if(state.distress==='waiting'){
-    Object.assign(f,{x:4890,y:3380,dir:1,stranded:true});
-  }
-}
-function rescueStrandedFisher(){
-  if(state.distress!=='waiting')return;
-  playEffect('chime');
-  state.distress='rescued';state.coins+=25;
-  fleet[4].stranded=false;
-  dialogue={name:'Fisher Tavi',line:'Thank you, Pip! Those supplies will get us home. Take this stamp from the railway lifeboat crew.',
-    reward:25,extra:'Rescue stamp'};
-  panel='talk';saveCourierProgress();
-}
 function simulateFishingBoats(dt){
   for(let f of fleet){
     if(f.stranded)continue;
@@ -490,7 +614,7 @@ function updateResidentReactions(){
   if(reaction&&news===lastNews)return;
   const lines={morning:'Morning, Pip!',post:'Here comes the post!',pads:'Pip! Over here!',
     medicine:'Medicine! Over here!',bell:"The bell’s ringing again!",
-    sos:"Someone’s stranded by the railway!",light:'I can see the North Light!'};
+    sos:"Someone’s stranded by the railway!",light:"It's shining!"};
   let n=mei.waving?mei:nearest;
   if(news===lastNews&&clock<(n.quietUntil||0))return;
   reaction={n,line:lines[news],end:clock+3.5};
@@ -498,11 +622,12 @@ function updateResidentReactions(){
 }
 function drawResidentSpeechBubbles(){
   if(!reaction||panel||dispatch&&clock<dispatch.end)return;
+  if(action?.run===rescueStrandedFisher)return;
   const {n,line:text}=reaction;
   const p=project(n.x,n.y,storm>.5?102:84);
   if(p.depth<near()||p.x<36||p.x>1244||p.y<146||p.y>542)return;
-  const w=measure(text,17)+30,side=p.x>1000?-1:1;
-  const x=clamp(p.x+side*41-(side<0?w:0),12,1268-w),y=p.y-55;
+  const w=measure(text,17)+30,side=p.x>1000||n.id===5&&state.lit?-1:1;
+  const x=clamp(p.x+side*41-(side<0?w:0),12,1268-w),y=p.y-(n.id===5&&state.lit?102:55);
   if(x<335&&y<189)return;
   ctx.save();ctx.globalAlpha=smooth((reaction.end-clock)/.4);
   box(x,y,w,38,14,cream,navy,2.4);
@@ -558,7 +683,7 @@ function drawFloodedCity(){
   setDaylight();
   drawSkyline();
   drawWaterAndReflections();
-  ctx.save();ctx.globalAlpha=.8;drawWake();ctx.restore();
+  ctx.save();ctx.globalAlpha=.95;drawWake();ctx.restore();
   const order=ground.map(g=>({...g,p:project(...center(g.r))})).sort((a,b)=>b.p.depth-a.p.depth);
   for(let g of order)if(g.kind==='roof'||g.kind==='islet')drawTerracottaRooftops(g);
   drawCanalEdges(order);
@@ -664,6 +789,18 @@ function drawWaterAndReflections(){
     let a=project(o.x,o.y);
     if(!visible(a,190)||a.depth>2040)continue;
     let lighthouse=o.design==='light',light=lighthouse&&state.lit;
+    if(light){
+      // Broken bands of light recede from the south seawall, below the rooftops.
+      const shore=project(o.x,965),rand=seeded(871);
+      if(shore.depth>=near()){
+        for(let j=0;j<65;j++){
+          const t=j/65,y=shore.y+t*405,x=shore.x+Math.sin(clock*2+j*3)*13;
+          const w=(8+rand()*47)*(1.4-t*.8);
+          ellipse(x,y,w,3.7,'#ffb22f59');
+          ellipse(x+(rand()-.5)*w,y,w*.51,1+rand()*2,j%3?'#ffda708a':'#fff5bfbf');
+        }
+      }
+    }
     let hue=o===state.boat?'#ee5928':light?'#ffbe47':o.design==='tree'?'#155640':night>.4?'#fbb250':o.design==='church'?'#29656a':'#174d63';
     rippleReflection(a.x,a.y,Math.min(220,(o.w||68)*a.scale),Math.min(350,(light?600:o.h||57)*a.scale),hue,rand);
   }
@@ -837,11 +974,13 @@ function drawGiantLilyCrossing(pad){
   let rand=seeded(pad.x),a0=.7+rand()*.9;
   let pts=[[pad.x,pad.y,z]];
   for(let i=0;i<=64;i++){
-    let a=a0+i*(TAU-.27)/64,r=53+Math.cos(i*PI*.5)*1.8;
+    let a=a0+i*(TAU-.27)/64,r=49+Math.cos(i*PI*.5)*1.35;
+    // Taper the sides between the three pads so water shows through.
+    r-=9*Math.pow(Math.cos(a),6);
     pts.push([pad.x+r*Math.cos(a),pad.y+r*Math.sin(a),z]);
   }
-  worldPoly(pts.map(([x,y])=>[x,y,0]),'#16584f');
-  worldPoly(pts.map(([x,y])=>[x,y,z-6]),'#1a7145',ink,2);
+  worldPoly(pts.map(([x,y])=>[x+3,y+4,0]),'#073c42bc','#afffe3',1.4);
+  worldPoly(pts.map(([x,y])=>[x,y,z-7]),'#106143',ink,2.6);
   worldPoly(pts,'#79bc41','#174e32',2.1);
   for(let i=1;i<65;i+=4){
     let [x,y]=pts[i],end=pts[i+4];
@@ -991,7 +1130,7 @@ function drawLighthouseAndBeam(){
   if(on){
     const age=clock-beaconStart,flare=1-smooth(age/4);
     const phase=beaconStart<0?clock*.39:age*.39+TAU*smooth(age/3.4);
-    ctx.save();ctx.translate(0,-210);ctx.rotate(.14*Math.sin(phase*1.8)+.07);
+    ctx.save();ctx.translate(0,-210);ctx.rotate(.14*Math.sin(phase*1.8)-.055);
     ctx.scale(Math.cos(phase),1+flare*.85);
     let beam=gradient(0,0,-1400,0,[0,'#fffce9df'],[.35,'#ffda8088'],[1,'#ffe8ae00']);
     poly([[0,-9],[-1550,-165],[-1550,84],[0,12]],beam);
@@ -1022,6 +1161,49 @@ function drawLighthouseAndBeam(){
   if(on){glow(0,-212,100,'#ffb337');glow(0,-212,52,'#fffc83');circle(0,-211,13,'#fffef1')}
 }
 
+function drawRedMailbag(){
+  path('M-16 -34 L-9 -24 Q-27 -7 -14 2 Q-2 7 15 2 Q28 -6 10 -24 L16 -34Z','#e53127',ink,2.6);
+  rect(-13,-27,26,5,brass,ink,1.4);envelope(0,-10,22,cream,'#8d392c');
+}
+function drawStoryCargo(){
+  switch(state.quest){
+    case 0:
+      box(-11,-10,22,20,3,'#ffd086',ink,1.7);
+      box(-11,-10,22,17,2,'#fffef1',ink,1.3);
+      rect(-7,-4,14,5,'#e72f24');rect(-2.5,-8.5,5,14,'#e72f24');
+      break;
+    case 1:
+      line([[1,3],[9,8],[14,6]],'#754026',4);
+      for(let r of [10,6,2]){
+        circle(0,0,r,null,'#6b351b',5);
+        circle(0,0,r,null,'#ffcc70',3);
+        circle(0,0,r-.65,null,'#fff3b0',.85);
+      }
+      box(-3,-12,6,11,1,'#de4329',ink,1);
+      break;
+    case 2:
+      if(state.step){ctx.scale(.62,.62);ctx.translate(0,14);drawRedMailbag()}
+      break;
+    case 3:
+      envelope(0,0,25,'#224d7a',cream);
+      for(let j of [-8,-4,0,4,8])rect(j-1,4,2,2,cream);
+      circle(0,0,3.5,gold,ink,1);
+      break;
+    case 4:
+      if(!state.step){
+        box(-6,-11,12,22,2,'#9cf6df',ink,2);
+        line([[0,-7],[-2,-1],[2,1],[0,7]],'#bd561f',2);
+        for(let y of [-13,7]){
+          box(-7,y,14,6,1,'#fba92d',ink,1.6);
+          rect(-4,y+1,4,4,'#fff5b4');
+        }
+      }else{
+        envelope(0,0,26,'#fff7ce','#71361c');
+        circle(0,1,4.5,'#e53127','#7b1e18',1.2);
+        diamond(0,1,2.2,'#ffcd59');
+      }
+  }
+}
 function drawCourierAndSatchel(aboard){
   ctx.save();
   const p=player(),dir=Math.sin(p.heading-camera.yaw)>=0?1:-1;
@@ -1042,7 +1224,7 @@ function drawCourierAndSatchel(aboard){
     ctx.scale(1.12,1.12);ctx.rotate(p.bank||0);
   }
   ctx.translate(0,Math.sin(clock*3)*.7);
-  const yellow='#ffda19',lemon='#fff781',red='#f34532',edge='#1b2935';
+  const yellow=night>.4?'#ffe637':'#ffda19',lemon='#fff781',red='#f34532',edge='#1b2935';
   // scarf streaming behind the hood
   ctx.save();ctx.translate(-7,-36);ctx.rotate(Math.sin(clock*6)*.09);
   path('M0 0 C-17 6 -22 -9 -38 -4 L-31 1 L-37 6 Q-25 3 -17 8 L-3 10Z',red,edge,1.9);
@@ -1057,7 +1239,7 @@ function drawCourierAndSatchel(aboard){
   circle(arm+1,-23-Math.sin(letterTime*PI)*7,4,'#f89f63',edge,1.5);
   if(!aboard&&state.quest<5){
     ctx.save();ctx.translate(arm+6,-27-Math.sin(letterTime*PI)*7);ctx.rotate(-.22);
-    envelope(0,0,19,'#fff4ce','#603725');ctx.restore();
+    drawStoryCargo();ctx.restore();
   }
   line([[7,-35],[-11,-18]],'#68381f',4.5);
   line([[7,-35],[-11,-18]],'#ca7e39',2);
@@ -1070,7 +1252,7 @@ function drawCourierAndSatchel(aboard){
   path('M-15 -42 Q-9 -36 7 -39 Q-3 -45 1 -59 Q-9 -53 -15 -42','#efa315');
   path('M-13 -54 Q-6 -69 8 -62',null,lemon,3.2);
   ellipse(8,-48,11,10,'#533321',edge,1.8);
-  ellipse(9,-47,9.6,8.2,'#ffc183');
+  ellipse(9,-47,9.6,8.2,night>.4?'#ffd69c':'#ffc183');
   path('M-4 -51 Q0 -61 16 -58 L23 -54 Q17 -49 -4 -51Z',yellow,edge,1.7);
   for(let x of [6,15])ellipse(x,-47,1.45,2.3,'#202234');
   ellipse(4,-43,2.6,1.4,'#f58159');
@@ -1078,7 +1260,8 @@ function drawCourierAndSatchel(aboard){
   ctx.restore();
 }
 function drawPostalMotorboat(){
-  ctx.scale(1.08,1.08);
+  const size=state.foot ? .91 : 1.08;
+  ctx.scale(size,size);
   let b=state.boat,a=b.heading-camera.yaw,s=Math.sin(a),c=Math.cos(a);
   let map=(x,y,z=0)=>[x*c-y*s,(x*s+y*c)*.68-z];
   let outline=[[0,-68],[24,-48],[33,-10],[31,45],[21,58],[-21,58],[-31,45],[-33,-10],[-24,-48]];
@@ -1100,6 +1283,8 @@ function drawPostalMotorboat(){
   rim(.73,16,'#b66b39');
   for(let j=-30;j<=37;j+=9)line([map(-18,j,16),map(18,j,16)],'#ffcc75',1.2);
   poly([map(-24,-34,18),map(0,-65,18),map(24,-34,18)],'#ff501c');
+  poly([map(0,-65,18),map(24,-34,18),map(10,-34,18)],'#ff8b19');
+  line([map(-22,-37,19),map(0,-65,19),map(22,-37,19)],'#ffec88',3.2);
   line([map(-24,-34,19),map(24,-34,19)],cream,3);
   const motor=map(0,60,12),pole=map(-27,42,15);
   if(c<0)drawMotor(motor);
@@ -1116,27 +1301,24 @@ function drawPostalMotorboat(){
   let wheel=map(10,-13,26);circle(...wheel,7,null,ink,2.5);
   line([wheel,map(10,-13,15)],ink,3);
   function cargo(){
-    const rack=state.upgrades[2],slots=rack?3:1;
+    const rack=state.upgrades[2];
     if(rack){
-      poly([map(-28,24,20),map(28,24,20),map(28,44,20),map(-28,44,20)],ink,brass,2);
-      for(let i of [-27,-9,9,27])line([map(i,24,22),map(i,44,22)],brass,2.5);
+      poly([map(-28,30,16),map(28,30,16),map(28,50,16),map(-28,50,16)],ink,brass,2);
+      for(let i of [-27,-9,9,27])line([map(i,30,18),map(i,50,18)],brass,2.5);
     }
-    for(let i=0;i<slots;i++){
-      if(!state.cargo[i]&&state.quest>0)continue;
-      if(!state.cargo[i]&&i!==state.cargo.length)break;
-      const medicine=!state.cargo[i],u=map(rack?(i-1)*18:0,33,25);
+    for(let i=0;i<state.cargo.length;i++){
+      const u=map(rack?(i-1)*18:0,40,19);
       ctx.save();ctx.translate(...u);ctx.rotate(.22*s);
-      box(-9,-11,18,18,2,medicine?cream:'#d68b3e',ink,1.6);
-      rect(-8,-10,16,8,medicine?'#fffcef':'#ffd183');
-      const cord=medicine?'#d93529':cream;
-      line([[0,-10],[0,6]],cord,2.6);line([[-8,-5],[8,-5]],cord,2);ctx.restore();
+      box(-9,-11,18,18,2,'#d68b3e',ink,1.6);
+      rect(-8,-10,16,8,'#ffd183');
+      line([[0,-10],[0,6]],cream,2.6);line([[-8,-5],[8,-5]],cream,2);ctx.restore();
     }
-    if(state.quest<5){
-      ellipse(...map(-19,13,25),9,11,'#244864',ink,2);
-      envelope(...map(-19,13,26),10,cream,ink);
+    if(!state.foot&&state.quest<5){
+      ctx.save();ctx.translate(...(state.cargo.length<3?map(19,42,19):map(-22,20,18)));
+      drawStoryCargo();ctx.restore();
     }
     if(state.upgrades[3]){
-      ctx.save();ctx.translate(...map(21,14,26));
+      ctx.save();ctx.translate(...map(26,17,19));ctx.scale(.85,.85);
       box(-5,-16,10,8,2,null,ink,3);
       box(-8,-11,16,21,3,'#e42e21',ink,2);
       for(let j of [-1,1])line([[-5,j*6],[5,-j*6]],'#ffb367',1.6);
@@ -1145,24 +1327,24 @@ function drawPostalMotorboat(){
   }
   function magnet(){
     if(!state.upgrades[4])return;
-    ctx.save();ctx.translate(...map(0,-62,23));ctx.rotate(a);
+    ctx.save();ctx.translate(...map(12,-55,12));ctx.rotate(a);ctx.scale(.77,.77);
     const u='M-9 -8 V1 C-9 14 9 14 9 1 V-8';
     path(u,null,ink,9);path(u,null,'#ff3825',5.5);
     for(let j of [-9,9])rect(j-3,-11,6,6,'#ccf3ff',ink);
     ctx.restore();
   }
   if(c>0)magnet();
-  if(c<=0)cargo();
+  cargo();
   if(!state.foot){
-    ctx.save();ctx.translate(...map(0,0,5));drawCourierAndSatchel(true);ctx.restore();
+    ctx.save();ctx.translate(...map(0,0,9));drawCourierAndSatchel(true);ctx.restore();
   }
-  if(c>0){cargo();drawMotor(motor)}else{windshield();magnet()}
+  if(c>0)drawMotor(motor);else{windshield();magnet()}
   if(night>.1){
     let p=map(0,-60,23);glow(...p,39,'#ffb43e');circle(...p,5,'#fffcbe',ink,1.4);
   }
   if(state.foot){
     let p=project(b.x,b.y),d=districts[state.berth].pier,q=project(d.x,d.y,28);
-    line([map(-26,2,17),[(q.x-p.x)/p.scale/1.08,(q.y-p.y)/p.scale/1.08]],'#6d4525',3);
+    line([map(-26,2,17),[(q.x-p.x)/p.scale/size,(q.y-p.y)/p.scale/size]],'#6d4525',3);
   }
 }
 function drawStationApproach(){
@@ -1173,31 +1355,20 @@ function drawStationApproach(){
     circle(p.x,p.y,3.8*p.scale,'#fff5c8b0','#104260',1.1);
   }
 }
-function cathedralLanding(){
-  return !state.foot && !state.waypoint && state.quest===1
-    ? point(3405,2226) : null;
-}
 function drawWaypointRoute(){
   if(route.length<2)return;
   let z=state.foot?26:2,step=state.foot?17:35;
-  let next=state.foot?36:100,num=0,landing=cathedralLanding();
+  let next=state.foot?36:100,num=0;
   for(let j=1;j<route.length;j++){
     const a=j===1?player():route[j-1],b=route[j],len=dist(a,b);
     for(;next<len;next+=step){
       let t=next/len;
       let p=project(lerp(a.x,b.x,t),lerp(a.y,b.y,t),z);
       if(!state.foot&&j===1&&route.length===2){
-        let bend=Math.sin(PI*t)*(landing?38:22);
+        let bend=Math.sin(PI*t)*22;
         let u=lerp(a.x,b.x,t),v=lerp(a.y,b.y,t);
         let curve=point(u+bend*(a.y-b.y)/len,v+bend*(b.x-a.x)/len);
         if(clearChannel(a,curve)&&clearChannel(curve,b))p=project(curve.x,curve.y,z);
-      }
-      if(landing&&j===route.length-1){
-        // Lead the eye from the safe berth to the top of the pier.
-        let u=smooth((next-len+134)/134);
-        let tip=project(landing.x,landing.y,24);
-        p.x=lerp(p.x,tip.x,u);
-        p.y=lerp(p.y,tip.y,u);
       }
       if(!visible(p,15)||p.depth>1700)continue;
       let r=clamp(5.65*p.scale,2.4,7);
@@ -1215,26 +1386,25 @@ function drawWaypointRoute(){
   }
 }
 function drawNavigationMinimap(){
-  panelBox(1004,490,254,208,13);
+  panelBox(1004,490,254,212,13);
   const p=player();
-  drawChart(1011,497,240,171,p.x,p.y,240/2300,false);
-  box(1010,496,242,173,9,null,'#e2bc77',2);
-  label('M',1029,684,14,gold);
-  label('City map',1049,684,14,cream,'left');
-  label(state.discovered.length+'/6 districts',1240,684,13,cream,'right');
+  drawChart(1011,497,240,164,p.x,p.y,240/(state.foot?1100:2800),false);
+  box(1010,496,242,166,9,null,'#e2bc77',2);
+  label('M',1026,682,15,gold);
+  label('Map',1041,682,15,cream,'left');
+  drawDistrictStamps(1090,682);
 }
-function openInteractiveCityMap(){
-  if(panel==='map'){panel='';return}
-  view={x:3200,y:2400,zoom:1};
-  panel='map';pointer.left=false;refreshRoute();refreshOnwardRoute();
-}
-function refreshOnwardRoute(){
-  let dest=destination();
-  onwardRoute=state.foot&&dest&&nextStop().board?
-    findNavigableRoute(state.boat,dest.sea?dest:districts[dest.id]):[];
-}
-function trackWaypoint(p){
-  state.waypoint=p;refreshRoute();refreshOnwardRoute();saveCourierProgress();
+function drawDistrictStamps(x,y){
+  for(const d of districts){
+    const u=x+29*d.id;
+    if(state.discovered.includes(d.id)){
+      circle(u,y,12.8,gold,'#744321',1.2);
+      chartIcon(u,y,d.id,.81);
+    }else{
+      ctx.setLineDash([2,3]);circle(u,y,11.5,'#173f50','#72919d',1.7);ctx.setLineDash([]);
+      circle(u,y,2,'#799eaa');
+    }
+  }
 }
 function drawQuestAndCourierHUD(){
   const p=player(),q=state.quest;
@@ -1255,7 +1425,8 @@ function drawQuestAndCourierHUD(){
     const stop=nextStop(),mode=stop.board?'BOARD':stop.dock?'DOCK':state.foot?'FOOT':'SEA';
     box(35,144,54,22,5,'#275262');
     label(mode,62,156,12,cream);
-    label((stop.board?'Minnow':districts[target.id].name)+'  ·  '+Math.round(dist(p,stop))+' m',96,156,16,gold,'left',false,220);
+    const distance=stopInReach(stop)?'In reach':Math.round(dist(p,stop))+' m';
+    label((stop.board?'Minnow':districts[target.id].name)+'  ·  '+distance,96,156,16,gold,'left',false,220);
   }else label(rank+'  •  '+state.sideCount+' side deliveries',36,156,16,gold,'left');
   drawCompass();
   panelBox(1040,18,218,43,12);
@@ -1267,11 +1438,11 @@ function drawQuestAndCourierHUD(){
   diamond(1077,82,4,brass);
   label(districts[current].name,1167,83,16,cream,'center',false,163);
   panelBox(22,598,246,100,12);
-  if(state.cargo.length){
-    panelBox(22,554,169,36,9);
-    envelope(45,572,21,cream,brass);
-    label('PARCELS  '+state.cargo.length+'/'+(state.upgrades[2]?3:1),67,573,15,gold,'left');
-  }
+  panelBox(22,554,246,36,9);
+  envelope(45,572,21,cream,brass);
+  label(state.cargo.length+'/'+(state.upgrades[2]?3:1)+' parcels',65,573,14,gold,'left');
+  line([[147,563],[147,581]],'#517178',1.5);
+  label(rank,205,573,14,cream,'center',false,98);
   for(let j=0;j<2;j++){
     let y=620+j*28,v=j?state.energy:state.hull,m=j?maxEnergy():maxHull();
     if(j)poly([[45,y-10],[37,y+1],[44,y+1],[41,y+11],[53,y-3],[46,y-3],[49,y-10]],gold);
@@ -1298,49 +1469,26 @@ function drawQuestAndCourierHUD(){
     label(action.text,697-w/2,605,19,cream,'left');
   }
 }
-function openPostalJournal(){
-  panel=panel==='journal'?'':'journal';pointer.left=false;
-}
-function saveCourierProgress(){
-  if(staging||titleVisible)return;
-  try{localStorage.setItem(saveKey,JSON.stringify({version:3,state}))}catch{}
-}
-function loadCourierProgress(){
-  if(staging)return false;
-  try{
-    const data=JSON.parse(localStorage.getItem(saveKey));
-    if(!data||data.version!==3)return false;
-    let s=data.state;
-    if(!districts[s.berth]||!(s.quest>=0&&s.quest<=5)||!Number.isFinite(s.boat.x+s.boat.y+s.time+s.pip.x+s.pip.y)||
-      ![s.cargo,s.upgrades,s.taken,s.collected,s.discovered].every(Array.isArray))return false;
-    if(!Number.isInteger(s.quest)||!Number.isFinite(s.hull+s.coins+s.energy+s.boat.heading+s.pip.heading)||
-        s.cargo.some(job=>!jobs[job.id])||s.waypoint&&!Number.isFinite(s.waypoint.x+s.waypoint.y))return false;
-    if(hullBlocked(s.boat.x,s.boat.y)||s.foot&&!walkable(s.pip.x,s.pip.y))return false;
-    state={departed:!!(s.foot||s.quest||dist(s.boat,districts[0])>200),visits:[],distress:'',muted:false,...s};
-    if(!Array.isArray(state.visits))state.visits=[];
-    if(s.foot&&s.berth===1&&dist(s.pip,districts[1].pier)<1)Object.assign(state.pip,point(2582,2582));
-    player().speed=0;snapCamera();return true;
-  }catch{return false}
-}
-function completeStoryAndContinueExploring(){
-  panel='ending';
-  Object.assign(camera,{x:2480,y:1180,zoom:1.6,yaw:0,targetYaw:0});
-}
 function stageGameplaySnapshot(index){
   const frames=[
-    [3200,2600,21,126,3200,2600,1.1,866,'Clear',1,85,94,76,1],
-    [2690,2600,75,0,2740,2520,1.85,642,'Clouds',0,25,100,68,1,2730,2500,90],
-    [4676,3430,68,48,4740,3430,1.415,1068,'Storm',2,110,78,61,2],
-    [2180,1230,44,0,2390,1180,1.65,1218,'Clear',4,175,88,93,5,2409,1165,45]
+    [3210,2620,29,126,3200,2570,1.16,5,866,'Clear',1,68,139,126,1],
+    [2690,2600,75,0,2740,2535,1.90,15,642,'Clouds',0,20,100,68,1,2758,2500,90],
+    [5000,3455,-52,56,4810,3445,1.48,0,1068,'Storm',2,103,113,91,2],
+    [2180,1230,44,0,2380,1170,1.73,-7,1218,'Clear',4,228,113,143,5,2414,1160,70]
   ];
-  const [x,y,heading,speed,cx,cy,zoom,time,weather,quest,coins,hull,energy,berth,px,py,face]=frames[index-1];
+  const [x,y,heading,speed,cx,cy,zoom,degrees,time,weather,quest,coins,hull,energy,berth,px,py,face]=frames[index-1];
+  const yaw=degrees*PI/180;
   Object.assign(state,{time,weather,quest,coins,hull,energy,berth,step:index===4?1:0,lit:index===4,
     nextWeather:time+90,foot:!!px,discovered:[0,1,2,3,4,5].slice(0,Math.max(2,quest+2))});
-  Object.assign(camera,{x:cx,y:cy,zoom,targetZoom:zoom});
+  Object.assign(camera,{x:cx,y:cy,zoom,targetZoom:zoom,yaw,targetYaw:yaw});
   Object.assign(state.boat,{x,y,heading:heading*PI/180,speed});
   if(px)Object.assign(state.pip,{x:px,y:py,heading:face*PI/180,speed:index===2?116:38});
   state.departed=true;
-  if(index===1)state.cargo=[{id:1,safe:true},{id:2,safe:true}],state.upgrades=[true,true,true,true,true];
+  // Later runs follow several days of trading peaches and choir sheets.
+  if(quest>0)Object.assign(state,{
+    sideCount:8,taken:[0,2],cargo:[0,2].map(id=>({id,safe:quest===1})),
+    upgrades:[true,true,true,true,true],visits:[0],collected:[0,1,2,3]
+  });
   if(index===4)state.distress='rescued';
   clock=0;stride=1.38;hold=true;titleVisible=false;
   if(speed){
@@ -1442,7 +1590,7 @@ function populateWaterfront(){
     prop('stall',x,y,w,68,s);
     blocks.push([x-w*.43,y-23,x+w*.43,y+4]);
   }
-  prop('bloom',2690,2430,129,93);
+  prop('bloom',2648,2430,129,93);
   prop('chain',2450,2400,258,96);prop('chain',2730,2340,317,83,1);
   prop('chain',2910,2389,167,91);prop('chain',2450,2550,268,99,1);
   prop('chain',1230,3550,369,91,1);prop('chain',3690,2650,216,84,1);
@@ -1485,7 +1633,7 @@ function populateWaterfront(){
   for(let [x,y,w] of [[2416,1038,201],[2480,1264,276],[2870,930,183],[2470,2650,208],[3635,2592,270],[5410,3413,201]])prop('fence',x,y,w,29);
   for(let [x,y,w] of [[3620,2784,128],[3815,2110,193],[1240,3240,177],[5260,3010,218]])prop('laundry',x,y,w,66);
   for(let [x,y] of [[2470,1232],[2360,1244],[2590,1179],[3473,2800],[3537,2793],[2560,2647],[2967,2645],[1450,3560]])prop('planter',x,y,59,39);
-  for(let [x,y,s] of [[3033,2682,1],[2980,2720,1],[3063,2734,2],[2240,2470,0],[2760,2288,2],[3440,2397,1],[3396,2680,0],[3371,2712,1],[2350,1307,0],[2654,1140,0],[1670,3627,0]])prop('lily',x,y,54,29,s);
+  for(let [x,y,s] of [[3033,2682,1],[2980,2720,1],[3063,2734,2],[2240,2470,0],[2710,2288,2],[3440,2397,1],[3396,2680,0],[3371,2712,1],[2350,1307,0],[2654,1140,0],[1670,3627,0]])prop('lily',x,y,54,29,s);
   const routes=[
     [1110,3680,66,0],[1230,3760,42,0],[1420,3550,0,33],[1180,3290,33,0],
     [2510,2497,47,0],[2550,2420,24,0],[2415,2510,21,0],[2944,2455,19,0],[2960,2564,16,0],[2880,2580,0,24],[2450,2620,19,0],
@@ -1562,69 +1710,29 @@ function makeGrid(x0,y0,x1,y1,step,pass){
   }
   return {w,h,pass,ok,world,cell};
 }
-function destination(){
-  if(state.waypoint){
-    let p=state.waypoint;
-    let id=ground.find(g=>g.id>=0&&within(g.r,p.x,p.y))?.id;
-    if(id===undefined&&pads.some(a=>dist(p,a)<54))id=1;
-    return {...p,id:id??nearestDistrict(p).id,sea:id===undefined};
-  }
-  let i=state.quest+1;
-  if(i>5)return null;
-  if(i===3&&!state.step)return {...mailbag,sea:true,id:i};
-  if(i===5&&!state.step)return {...socket,id:i};
-  return {x:people[i].x,y:people[i].y,id:i};
-}
-function nextStop(){
-  let target=destination();
-  if(!target)return null;
-  if(state.foot){
-    if(target.id!==state.berth||target.sea)return {...districts[state.berth].pier,board:true};
-    return target;
-  }
-  if(target.sea)return target;
-  let d=districts[target.id];return {x:d.x,y:d.y,dock:true};
-}
-function refreshRoute(){
-  let goal=nextStop(),p=player();
-  if(!goal){route=[];routeKey='';return}
-  let key=[goal.x,goal.y,state.foot].join('/');
-  if(key===routeKey&&route.length&&dist(p,route[0])<(state.foot?16:36)&&
-    (route.length<2||dist(p,route[0])<.01||(state.foot?clearFootpath:clearChannel)(p,route[1])))return;
-  routeKey=key;route=state.foot?findRooftopPath(p,goal):findNavigableRoute(p,goal);
-}
-function guideCourierToNextTurn(){
-  // A* already smooths each segment to the farthest unobstructed turn.
-  const p=player(),turn=route[1];
-  if(!turn)return null;
-  const length=dist(p,turn);
-  if(length<.01)return null;
-  const t=Math.min(1,(state.foot?54:175)/length);
-  return point(lerp(p.x,turn.x,t),lerp(p.y,turn.y,t));
-}
 function nearbyInteraction(){
   if(mooring)return null;
   const p=player(),q=state.quest,d=districts[state.berth];
-  function act(text,run){return {text,run}}
+  function act(text,run,story=false){return {text,run,story}}
   if(!state.foot){
-    if(q===2&&!state.step&&dist(mailbag,p)<=120)return act('Recover mailbag',recoverLostMailbag);
+    if(q===2&&!state.step&&dist(mailbag,p)<=120)return act('Recover mailbag',recoverLostMailbag,true);
     const dock=dockInRange();
     if(canMoor(dock,p))return act('Dock at '+dock.name,dockOrBoardBoat);
-    if(state.distress==='waiting'&&dist(fleet[4],p)<150)return act('Supply stranded fisher',rescueStrandedFisher);
+    if(state.distress==='waiting'&&dist(fleet[4],p)<150)return act('Rescue fisher',rescueStrandedFisher);
     const site=discoveries.find(s=>!state.visits.includes(s.id)&&dist(p,s)<110);
     if(site)return act(site.verb,()=>visitDiscovery(site));
     let i=salvage.findIndex((s,i)=>!state.collected.includes(i)&&dist(s,p)<(state.upgrades[4]?158:96));
     if(i>=0)return act('Retrieve salvage',()=>collectFloatingSalvage(i));
     return null;
   }
-  if(q===4&&!state.step&&dist(socket,p)<=85)return act('Install fuse',restoreNorthLighthouse);
+  if(q===4&&!state.step&&dist(socket,p)<=85)return act('Install fuse',restoreNorthLighthouse,true);
   if(q<5&&(q!==2&&q!==4||state.step)&&dist(p,people[q+1])<=85)
-    return act(['Deliver medicine','Deliver bell rope','Deliver mailbag','Deliver signal codes','Deliver letter'][q],()=>interactWithResidents(people[q+1]));
+    return act(['Deliver medicine','Deliver bell rope','Deliver mailbag','Deliver signal codes','Deliver letter'][q],()=>interactWithResidents(people[q+1]),true);
   let offers=[];
   function offer(o,r,text,fn){let u=dist(o,p);if(u<=r)offers.push({u,text,run:fn})}
   offer(d.pier,85,'Board Minnow',dockOrBoardBoat);
   offer(workshop,85,'Boat workshop',()=>panel='shop');
-  offer(d.box,77,state.cargo.some(c=>jobs[c.id][1]===d.id)?'Deliver side parcel':'Postal jobs',usePostBox);
+  offer(d.box,77,parcelForThisDistrict()?'Deliver side parcel':'Postal jobs',usePostBox);
   for(let n of people){
     offer(n,n.home?40:85,n.id===4&&q>=4?'Harbor workshop':'Talk to '+(n.name||'resident'),()=>interactWithResidents(n));
   }
@@ -1917,7 +2025,7 @@ function drawWake(){
       let t=s.age/2.38,r=19+t*95*s.power+rand()*7;
       let a=project(s.x+Math.cos(s.a)*r*sign,s.y+Math.sin(s.a)*r*sign,1);
       if(a.depth<near()||a.y>850)break;
-      let u=[a.x,a.y],width=a.scale*(1-t*.78)*s.power;
+      let u=[a.x,a.y],width=a.scale*(1-t*.78)*s.power*(1+.39*(1-smooth(t*3)));
       (sign===-1?first:last).push(u);
       if(prev){
         line([prev,u],'#c6fff697',17*width);
@@ -1937,7 +2045,7 @@ function drawWake(){
     poly([first[j-1],first[j],last[j],last[j-1]],'rgba(176,255,242,'+opacity+')');
   }
   for(let j=0;j<(storm===1?146:66);j++){
-    let v=rand()*86-40,a=localBoat((j%2?1:-1)*(26+rand()*15),v),p=project(a.x,a.y);
+    let v=rand()*86-40,a=localBoat((j%2?1:-1)*(34+rand()*16),v),p=project(a.x,a.y);
     let wind=storm===1?(clock*2+rand())%1:0;
     ellipse(p.x-wind*21,p.y-rand()*(splash*31+7+wind*29),rand()*4,rand()*2,'#fafff4d6');
   }
@@ -2033,7 +2141,7 @@ function paintDistrictFeature(o){
     drawDistrictFeature(o);return;
   }
   let level=detail>.45?3:detail>.43?2:detail>.38?1:0;
-  let lighting=Math.round(night*24)*10000+Math.round(sunset*12)*100+Math.round(storm*12);
+  let lighting=Math.round(night*24)*10000+Math.round(sunset*12)*100+Math.round(storm*12)+(state.lit?50:0);
   let entry=postcardCache.get(o);
   const w=o.w+48,h=o.h+69;
   if(!entry||entry.light!==lighting||entry.lod!==level||entry.active!==(state.quest>0)){
@@ -2169,7 +2277,7 @@ function house(w,h,style){
   for(let j=0;j<m;j++){
     for(let i=0;i<count;i++){
       let x=w*((i+.5)/count-.5),y=-h+(j+.47)*h/m;
-      let lit=night>.22&&(j+i+style)%3!==0;
+      let lit=night>.22&&(state.lit||(j+i+style)%3!==0);
       if(detail>.43){
         rect(x-11,y-7,22,16,shade(style%2?'#3f8873':'#995744'),'#684530',.9);
         rect(x-6,y-10,12,20,lit?'#ffb648':ink,shade('#fff4cb'),2);
@@ -2424,6 +2532,7 @@ function drawNeighborhoodStop(site){
 }
 function drawOptionalMarkers(){
   if(state.foot)return;
+  const candidates=[];
   function badge(o,rescue){
     let d=dist(player(),o);
     if(d>(rescue?1400:850))return;
@@ -2436,9 +2545,42 @@ function drawOptionalMarkers(){
     circle(x,y,r,teal,navy,2.5);circle(x,y,r-4,null,navy,1.2);
     if(rescue)label('!',x,y+2,27,navy);
     else glint(x,y,r*.075,navy);
+    candidates.push({x,y,r,d,rescue,name:rescue?'SOS · Tavi':o.name});
   }
   for(let s of discoveries)if(!state.visits.includes(s.id))badge(s,false);
   if(state.distress==='waiting')badge(fleet[4],true);
+  if(!candidates.length||panel)return;
+  const pip=project(player().x,player().y);
+  const keepClear=[[pip.x,pip.y-30*pip.scale,86*pip.scale,80*pip.scale]];
+  for(const o of props){
+    if(!['church','hall','light','station','bloom','post','crane'].includes(o.design))continue;
+    const a=project(o.x,o.y,24),height=({church:270,light:262,hall:145})[o.design]||o.h;
+    if(a.depth>near())keepClear.push([a.x,a.y-height*a.scale/2,o.w*a.scale*.62,height*a.scale/2]);
+  }
+  const goal=nextStop();
+  if(goal){
+    const m=project(goal.x,goal.y,78);
+    keepClear.push([m.x,m.y,36,43]);
+    for(let j=1;j<route.length;j++){
+      const a=route[j-1],b=route[j],n=Math.max(1,Math.ceil(dist(a,b)/32));
+      for(let i=0;i<=n;i++){
+        const v=project(lerp(a.x,b.x,i/n),lerp(a.y,b.y,i/n));
+        if(v.depth>near())keepClear.push([v.x,v.y,35,20]);
+      }
+    }
+  }
+  candidates.sort((a,b)=>b.rescue-a.rescue||a.d-b.d);
+  for(const {x,y,r,rescue,name} of candidates){
+    const w=measure(name,16)+24;
+    const above=[x,y-r-21],right=[x+r+w/2+5,y],left=[x-r-w/2-5,y];
+    for(const [u,v] of rescue?[right,left,above]:[above,right,left]){
+      if(u<w/2+10||u>1270-w/2||v<82||v>530||u-w/2<345&&v<201||u+w/2>1010&&(v<124||v>465))continue;
+      if(keepClear.some(([a,b,dx,dy])=>Math.abs(a-u)<dx+w/2&&Math.abs(b-v)<dy+16))continue;
+      box(u-w/2,v-15,w,30,11,navy,teal,2);
+      label(name,u,v+1,16,teal);
+      return;
+    }
+  }
 }
 function drawSalvageCrate(i){
   ctx.translate(0,Math.sin(i+clock*2)*2);
@@ -2458,10 +2600,9 @@ function drawSalvageCrate(i){
 }
 function drawLostMail(){
   ctx.scale(1.32,1.32);
-  ellipse(0,0,36,15,'#ffdb432e',gold,3);
+  ellipse(0,0,36,15,'#ffdb432e',state.waypoint?cream:gold,3);
   ellipse(0,0,30,12,null,cream,1.4);
-  path('M-16 -34 L-9 -24 Q-27 -7 -14 2 Q-2 7 15 2 Q28 -6 10 -24 L16 -34Z','#e53127',ink,2.6);
-  rect(-13,-27,26,5,brass,ink,1.4);envelope(0,-10,22,cream,'#8d392c');
+  drawRedMailbag();
 }
 // NAUTICAL CHART • cached land and canal linework
 function prepareChart(){
@@ -2473,10 +2614,12 @@ function prepareChart(){
   for(let y=0;y<=4800;y+=400)c.strokeRect(0,y,6400,400);
   c.lineWidth=20;
   for(let pass=0;pass<2;pass++)for(let r of solids){
+    if(r[0]===2610&&r[1]===2446)continue; // Only the leaves span this channel.
     let [x,y,a,b]=r;
+    const residential=r===districts[3].roofs[1]||ground.some(g=>g.r===r&&g.kind==='islet');
     if(!pass){c.fillStyle='#70bfc0';c.fillRect(x-20,y-20,a-x+40,b-y+40)}
     else{
-      c.fillStyle='#ffe1a5';c.strokeStyle='#173d51';
+      c.fillStyle=residential?'#8ab4a9':'#ffe1a5';c.strokeStyle='#173d51';
       c.strokeRect(x,y,a-x,b-y);c.fillRect(x,y,a-x,b-y);
     }
   }
@@ -2484,9 +2627,12 @@ function prepareChart(){
     c.fillStyle='#c08153';c.fillRect(x,y,a-x,b-y);
   }
   for(let o of props)if(o.design==='house'){
-    c.fillStyle='#ce8964';c.fillRect(o.x-37,o.y-32,74,64);
+    c.fillStyle='#527b7a';c.fillRect(o.x-37,o.y-32,74,64);
   }
-  for(let pad of pads){c.beginPath();c.arc(pad.x,pad.y,53,0,TAU);c.fillStyle='#70b457';c.fill()}
+  for(let pad of pads){
+    c.beginPath();c.arc(pad.x,pad.y,38,0,TAU);
+    c.fillStyle='#98d953';c.fill();c.strokeStyle='#245440';c.lineWidth=7;c.stroke();
+  }
   c.fillStyle='#a1654c';c.fillRect(4200,2984,930,32);
 }
 function drawChart(x,y,w,h,cx,cy,k,full){
@@ -2501,10 +2647,13 @@ function drawChart(x,y,w,h,cx,cy,k,full){
     let [u,v]=xy(salvage[i]);
     for(let j of [-1,1])line([[u-3,v+j*3],[u+3,v-j*3]],done?'#5c9d9e':cream,2);
   }
+  const dest=destination(),stop=nextStop();
   for(let d of districts){
-    const [a,b,c,e]=d.roofs[0],u=X((a+c)/2),v=Y((b+e)/2);
+    const [a,b,c,e]=d.roofs[0];
+    const u=X(lerp(a,c,d.id===2 ? .68 : .5));
+    const v=Y(lerp(b,e,d.id===1 ? .28 : d.id===5 ? .77 : .5));
     const discovered=state.discovered.includes(d.id);
-    chartIcon(u,v,d.id,full?1:.8);
+    chartIcon(u,v,d.id,full?1.13:.88);
     if(full){
       let ty=v+(d.id===1||d.id===5?-38:41);
       let l=measure(d.name,15)+21;
@@ -2513,15 +2662,25 @@ function drawChart(x,y,w,h,cx,cy,k,full){
     }
     let [bx,by]=xy(d.box);
     let pending=state.cargo.some(c=>jobs[c.id][1]===d.id);
-    box(bx-8,by-6,16,12,2,pending?gold:'#145baf',cream,1);
-    envelope(bx,by,12,pending?navy:cream,'#225d9c');
-    circle(...xy(d),full?4:2.2,cream,navy,1);
+    if(full||state.foot||pending){
+      if(pending){
+        box(bx-7,by-7,14,14,2,'#ef6c3d',navy,1.5);
+        rect(bx-1,by-6,2,12,cream);rect(bx-6,by-3,12,2,cream);
+      }else envelope(bx,by,14,'#367cc4',cream);
+    }
+    if(!state.foot||d.id!==state.berth){
+      let [dx,dy]=xy(d);
+      box(dx-5,dy-5,10,10,2,navy,cream,1);
+      line([[dx-2,dy-2],[dx-2,dy+2],[dx+2,dy+2],[dx+2,dy-2]],cream,1.7);
+    }
   }
-  let dest=destination(),stop=nextStop();
   for(let s of discoveries)if(!state.visits.includes(s.id)){
     let [u,v]=xy(s);
-    circle(u,v,full?8:5,teal,navy,1.5);
-    if(full)glint(u,v,.74,ink);
+    const r=full?10:7;
+    poly(Array.from({length:8},(_,j)=>{
+      const a=j*PI/4,l=j%2?r*.41:r;
+      return [u+Math.sin(a)*l,v+Math.cos(a)*l];
+    }),teal,navy,1.6);
   }
   if(state.distress==='waiting'){
     let [u,v]=xy(fleet[4]);
@@ -2532,58 +2691,77 @@ function drawChart(x,y,w,h,cx,cy,k,full){
     ctx.setLineDash([3,3]);line([xy(mailbag),xy(districts[3])],cream,2);ctx.setLineDash([]);
   }
   if(route.length>1){
-    line(route.map(xy),navy,5);
-    ctx.setLineDash([5,4]);line(route.map(xy),gold,3.5);ctx.setLineDash([]);
+    const trail=[xy(player()),...route.slice(1).map(xy)];
+    line(trail,navy,5);
+    ctx.setLineDash([5,4]);line(trail,gold,3.5);ctx.setLineDash([]);
   }
   if(dest){
-    let [u,v]=xy(dest);
+    let [u,v]=xy(stop);
     if(full&&state.foot&&stop.board){
       if(onwardRoute.length>1){
         ctx.setLineDash([4,5]);line(onwardRoute.map(xy),gold,2);ctx.setLineDash([]);
       }
     }
-    let dx=u-x-w/2,dy=v-y-h/2,f=Math.max(1,Math.abs(dx)/(w/2-12),Math.abs(dy)/(h/2-12));
-    diamond(x+w/2+dx/f,y+h/2+dy/f,9,gold,navy,2);
+    // The solid diamond marks this leg. Show the eventual handoff separately.
+    const recipient=!state.waypoint&&!state.step&&(state.quest===2||state.quest===4)?people[state.quest+1]:dest;
+    if(dist(recipient,stop)>1){
+      const [a,b]=xy(recipient);
+      circle(a,b,6,navy,cream,1.3);
+      envelope(a,b,9,cream,navy);
+    }
+    if(!full){
+      const dx=u-x-w/2,dy=v-y-h/2,f=Math.max(1,Math.abs(dx)/(w/2-12),Math.abs(dy)/(h/2-12));
+      u=x+w/2+dx/f;v=y+h/2+dy/f;
+    }
+    diamond(u,v,full?10:7,gold,navy,2);
   }
-  if(state.foot)circle(...xy(state.boat),6,'#ff6223',cream,2);
+  if(state.foot){
+    const [a,b]=xy(state.boat);
+    poly([[a-9,b-3],[a+9,b-3],[a+5,b+5],[a-5,b+5]],'#ff6223',navy,2);
+    rect(a-4,b-7,8,4,cream,navy,1);
+  }
   ctx.save();ctx.translate(...xy(player()));ctx.rotate(player().heading);
-  circle(0,0,11,navy,'#fff5ce',1.5);
-  poly([[0,-14],[8,9],[0,5],[-8,9]],gold,'#fffce1',1.8);ctx.restore();
+  if(!full)ctx.scale(.7,.7);
+  circle(0,0,12,navy,'#fff5ce',1.5);
+  poly([[0,-13],[8,8],[0,4],[-8,8]],gold,navy,1.5);ctx.restore();
   circle(x+w-19,y+21,14,navy,brass,1);label('N',x+w-19,y+22,14,cream);
   poly([[x+w-19,y+3],[x+w-23,y+10],[x+w-15,y+10]],gold);
   ctx.restore();
 }
 function chartIcon(x,y,id,k){
   ctx.save();ctx.translate(x,y);ctx.scale(k,k);
-  circle(0,0,13,navy,cream,1.4);
+  circle(0,0,13,['#225274','#983d39','#175651','#603c38','#195578','#354565'][id],cream,1.6);
   if(id===0)wingedPost(0,0,10,gold);
   if(id===1){
-    rect(-7,0,14,7,'#f9d7a2');poly([[-10,0],[-6,-7],[6,-7],[10,0]],'#e65b42');
-    for(let i of [-4,2])rect(i,-7,3,8,cream);
+    rect(-8,0,16,8,cream);rect(-4,2,8,6,navy);
+    poly([[-11,0],[-7,-8],[7,-8],[11,0]],'#ff7051');
+    for(let i of [-5,1])rect(i,-8,4,9,cream);
   }
   if(id===2)for(let i of [-5,5]){
-    rect(i-3,-3,6,10,cream);poly([[i,-11],[i-4,-2],[i+4,-2]],'#52c89c');
+    rect(i-3,-3,6,11,cream);poly([[i,-11],[i-4,-2],[i+4,-2]],teal);
+    rect(i-1,0,2,4,navy);rect(-3,2,6,6,cream);
   }
   if(id===3){
-    rect(-7,-8,14,13,'#f6b28c');rect(-5,-6,10,5,ink);
-    for(let j of [-4,4])circle(j,7,2,cream);
+    rect(-9,-2,17,7,'#ff7543');rect(-8,-8,8,9,cream);rect(-6,-6,4,4,navy);
+    rect(4,-8,4,7,cream);rect(3,-8,6,2,gold);
+    for(let j of [-5,5])circle(j,6,3,cream,ink);
   }
   if(id===4){
-    line([[-4,6],[-4,-7],[8,-7],[8,-2]],gold,3);rect(5,-2,6,5,'#ff8d45');
+    circle(0,-7,3,null,cream,2);
+    path('M0 -4 V8 M-5 -2 H5 M-9 1 Q0 16 9 1',null,cream,2.8);
   }
   if(id===5){
     poly([[-5,8],[-3,-7],[3,-7],[5,8]],cream);
     rect(-4,0,8,4,'#ed5638');rect(-4,-9,8,4,gold);
+    for(let s of [-1,1])poly([[s*5,-6],[s*10,-8],[s*10,-4]],cream);
   }
   ctx.restore();
 }
 function drawObjectiveMarker(){
   let goal=nextStop();
   if(!goal)return;
-  let landing=cathedralLanding();
-  if(landing)goal={...landing,dock:true};
-  let z=state.foot||landing?24:0,p=project(goal.x,goal.y,z);
-  let h=landing?82:goal.dock?75:goal.board?46:state.foot?85:80;
+  let z=state.foot?24:0,p=project(goal.x,goal.y,z);
+  let h=goal.dock?75:goal.board?46:state.foot?85:80;
   let m=project(goal.x,goal.y,z+h);
   let x=m.x,y=m.y+Math.sin(clock*3)*3;
   if(m.depth<near()||x<30||x>1250||y>681||y<69||dist(player(),goal)>2250)return;
@@ -2702,8 +2880,8 @@ function drawPanels(){
   if(panel==='map'){
     panelBox(120,65,1040,590);
     label('HIGHWATER   /   City chart',148,96,22,cream,'left',true);
-    label('Gold  •  Route     Blue  •  Jobs     ×  Salvage',823,96,15,gold,'right');
-    label('Teal  •  Discoveries    !  Rescue',1134,96,16,teal,'right');
+    label('Gold route    Blue jobs    Orange parcels    ×  Salvage',855,96,15,cream,'right');
+    label('✦  Discoveries     !  Rescue',1134,96,16,teal,'right');
     drawChart(135,120,1010,482,view.x,view.y,view.zoom*.1,true);
     label('Click to mark   /   Drag to pan   /   Wheel to zoom   /   Right-click to clear   /   T Track story   /   M Close',640,628,16,cream);
     return;
@@ -2907,22 +3085,6 @@ function keyPressed(e){
   }
   if(k==='q'||k==='r')camera.targetYaw+=(k==='q'?-1:1)*PI/4;
   if(k==='e')nearbyInteraction()?.run();
-}
-function chartClick(){
-  if(pointer.x<135||pointer.x>1145||pointer.y<120||pointer.y>602)return;
-  let x=view.x+(pointer.x-640)*10/view.zoom,y=view.y+(pointer.y-361)*10/view.zoom;
-  let p=point(clamp(x,120,6280),clamp(y,120,4680));
-  // The western railway platform has no foot connection to the station.
-  // Pin a reachable stretch of water beside it instead.
-  if(within(districts[3].roofs[1],p.x,p.y))p=waterGrid.world(waterGrid.cell(p));
-  let d=nearestDistrict(p);
-  if(dist(p,d)<66)p=point(d.x,d.y);
-  else if(!walkable(p.x,p.y)&&hullBlocked(p.x,p.y)){
-    let roof=ground.find(g=>g.id>=0&&within(g.r,p.x,p.y));
-    let grid=roof?districts[roof.id].pathGrid:waterGrid;
-    p=grid.world(grid.cell(p));
-  }
-  trackWaypoint(p);
 }
 function updatePointer(e){
   let r=canvas.getBoundingClientRect();
