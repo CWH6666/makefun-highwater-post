@@ -4,14 +4,14 @@
  *
  * Design notes
  * Pip delivers mail across a flooded city in Minnow, a little orange boat.
- * All six districts are open from the start. Five story deliveries lead to
- * the North Light, with optional jobs, a storm rescue and neighborhood
- * discoveries along the way. Pip travels by boat, on foot and over lily pads.
- * Residents speak in bubbles, and each boat upgrade is visible on Minnow.
- * A day-night cycle, changing weather and WebAudio sound bring the city
- * to life. Autosave keeps Pip's progress between trips.
+ * Six district stamps mark the places Pip has found. The chart looks
+ * farther ahead at sea and zooms in on foot to show the lily crossing,
+ * bridges and moored boat. Gold guides Pip to the next stop. Teal marks
+ * detours, including Tavi's SOS beside the lost mailbag in the storm.
+ * Rescuing Tavi leaves the mail route open. Five story deliveries lead
+ * to the North Light, with daily parcels and free exploration afterward.
  *
- * Resubmission revision
+ * Build
  * Check the city landmarks and all four numbered screenshots before copying
  * the game. Export the dossier text separately and keep the build log brief.
  */
@@ -40,7 +40,11 @@ function requireFile(relativePath: string) {
 const page = 'game/index.html';
 requireFile(page);
 const html = readFileSync(join(root, page), 'utf8');
-for (const marker of ['HIGHWATER POST', 'Cathedral Ward', 'Lantern Market', 'Lighthouse']) {
+for (const marker of [
+  'HIGHWATER POST', 'Postal Quay', 'Lantern Market', 'Cathedral Ward',
+  'Sunken Railway', 'Stormbreak Harbor', 'Lighthouse Island',
+  'function drawDistrictStamps(', 'Rescue fisher', 'function drawStoryCargo(',
+]) {
   assert(html.includes(marker), `${page} is missing "${marker}"`);
 }
 
